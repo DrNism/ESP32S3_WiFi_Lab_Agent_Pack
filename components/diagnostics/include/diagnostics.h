@@ -22,6 +22,7 @@ void diagnostics_get_internet_status(internet_status_t *out_status);
 esp_err_t diagnostics_start_ping(const char *job_id, const char *host, uint8_t count);
 esp_err_t diagnostics_start_dns(const char *job_id, const char *hostname);
 esp_err_t diagnostics_start_http(const char *job_id, const char *url, uint32_t timeout_ms);
+esp_err_t diagnostics_start_speedtest(const char *job_id, const char *url, uint32_t timeout_ms);
 
 /* Input validation */
 bool diagnostics_validate_host(const char *host);

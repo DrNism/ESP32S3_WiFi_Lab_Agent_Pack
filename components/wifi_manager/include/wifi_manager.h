@@ -75,6 +75,7 @@ esp_err_t wifi_manager_start_scan(const char *job_id);
 esp_err_t wifi_manager_start_apply_config(const char *job_id, const app_config_t *new_cfg, bool test_upstream);
 esp_err_t wifi_manager_start_connect(const char *job_id);
 esp_err_t wifi_manager_set_repeater_enabled(bool enabled);
+esp_err_t wifi_manager_enforce_mac_acl(void);
 esp_err_t wifi_manager_restart_service(void);
 
 /* Monitoring data */

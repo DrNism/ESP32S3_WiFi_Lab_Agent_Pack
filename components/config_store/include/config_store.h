@@ -8,12 +8,26 @@
 extern "C" {
 #endif
 
-#define CONFIG_SCHEMA_VERSION 2
+#define CONFIG_SCHEMA_VERSION 3
 #define CONFIG_SSID_MAX_LEN   32
 #define CONFIG_PASS_MAX_LEN   64
 #define CONFIG_IP_STR_LEN     16
 #define CONFIG_SALT_LEN       16
 #define CONFIG_HASH_LEN       32
+#define CONFIG_MAX_PROFILES   3
+#define CONFIG_MAX_MAC_RULES  8
+
+typedef enum {
+    MAC_FILTER_DISABLED = 0,
+    MAC_FILTER_BLOCKLIST = 1,
+    MAC_FILTER_ALLOWLIST = 2
+} mac_filter_mode_t;
+
+typedef struct {
+    bool in_use;
+    char ssid[CONFIG_SSID_MAX_LEN + 1];
+    char pass[CONFIG_PASS_MAX_LEN + 1];
+} wifi_backup_profile_t;
 
 #define DEFAULT_ONBOARDING_AP_PASS "WiFiLab1234"
 #define DEFAULT_LAN_IP             "192.168.50.1"
@@ -44,6 +58,12 @@ typedef struct {
 
     bool auto_reconnect;
     bool repeater_enabled;
+
+    /* v3 additions */
+    wifi_backup_profile_t backup_profiles[CONFIG_MAX_PROFILES];
+    uint8_t mac_filter_mode;
+    uint8_t mac_rule_count;
+    uint8_t mac_rules[CONFIG_MAX_MAC_RULES][6];
 } app_config_t;
 
 esp_err_t config_store_init(void);
@@ -58,6 +78,7 @@ bool config_validate_ipv4(const char *ip_str, uint32_t *out_host_order);
 bool config_validate_lan_settings(const char *ip, const char *mask,
                                   const char *dhcp_start, const char *dhcp_end,
                                   char *err_buf, size_t err_buf_len);
+bool config_parse_mac(const char *mac_str, uint8_t out_mac[6]);
 
 #ifdef __cplusplus
 }

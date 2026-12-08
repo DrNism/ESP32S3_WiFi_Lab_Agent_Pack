@@ -2,7 +2,9 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_chip_info.h"
@@ -13,6 +15,8 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "esp_sntp.h"
+#include "esp_ota_ops.h"
 
 static const char *TAG = "sysmon";
 
@@ -23,6 +27,27 @@ static size_t s_count = 0;
 static uint32_t s_seq = 0;
 static sysmon_log_cb_t s_log_cb = NULL;
 static uint32_t s_flash_mb = 0;
+static bool s_sntp_started = false;
+
+static bool is_time_synced(void)
+{
+    time_t now = 0;
+    time(&now);
+    return now > 1700000000; /* > 2023-11 */
+}
+
+void system_monitor_start_sntp(void)
+{
+    if (s_sntp_started) return;
+    s_sntp_started = true;
+    setenv("TZ", "ICT-7", 1);
+    tzset();
+    esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, "pool.ntp.org");
+    esp_sntp_setservername(1, "time.google.com");
+    esp_sntp_init();
+    system_monitor_log("info", "SNTP time sync started (UTC+7)");
+}
 
 static const char *reset_reason_str(esp_reset_reason_t r)
 {
@@ -90,6 +115,15 @@ void system_monitor_log(const char *level, const char *fmt, ...)
     sysmon_log_entry_t *slot = &s_ring[s_head];
     slot->seq = ++s_seq;
     slot->uptime_s = (uint32_t)(esp_timer_get_time() / 1000000ULL);
+    if (is_time_synced()) {
+        time_t now = 0;
+        struct tm ti;
+        time(&now);
+        localtime_r(&now, &ti);
+        strftime(slot->time_str, sizeof(slot->time_str), "%H:%M:%S", &ti);
+    } else {
+        slot->time_str[0] = '\0';
+    }
     strlcpy(slot->level, level, sizeof(slot->level));
     strlcpy(slot->message, msg, sizeof(slot->message));
     s_head = (s_head + 1) % SYSMON_MAX_LOGS;
@@ -117,6 +151,18 @@ void system_monitor_get_info(sysmon_info_t *out_info)
     out_info->cores = chip.cores;
     strlcpy(out_info->firmware, FIRMWARE_VERSION_STR, sizeof(out_info->firmware));
     strlcpy(out_info->idf_version, esp_get_idf_version(), sizeof(out_info->idf_version));
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    strlcpy(out_info->running_partition, running ? running->label : "unknown", sizeof(out_info->running_partition));
+    out_info->time_synced = is_time_synced();
+    if (out_info->time_synced) {
+        time_t now = 0;
+        struct tm ti;
+        time(&now);
+        localtime_r(&now, &ti);
+        strftime(out_info->local_time, sizeof(out_info->local_time), "%Y-%m-%d %H:%M:%S", &ti);
+    } else {
+        strlcpy(out_info->local_time, "Chua dong bo NTP", sizeof(out_info->local_time));
+    }
     out_info->flash_mb = s_flash_mb;
     out_info->psram_total = esp_psram_is_initialized() ? (uint32_t)esp_psram_get_size() : 0;
     out_info->psram_free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);

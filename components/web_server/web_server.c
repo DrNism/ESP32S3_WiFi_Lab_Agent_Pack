@@ -13,11 +13,13 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_http_server.h"
+#include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_log.h"
 #include "lwip/sockets.h"
 #include "cJSON.h"
 #include "mbedtls/platform_util.h"
+#include "mbedtls/sha256.h"
 
 static const char *TAG = "web_srv";
 
@@ -212,6 +214,18 @@ static esp_err_t handle_static_js(httpd_req_t *req)
 static esp_err_t handle_favicon(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "204 No Content");
+    return httpd_resp_send(req, NULL, 0);
+}
+
+static esp_err_t handle_captive_redirect(httpd_req_t *req)
+{
+    if (!check_ap_subnet_access(req)) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Forbidden");
+    wifi_runtime_status_t ws;
+    wifi_manager_get_status(&ws);
+    char loc[48];
+    snprintf(loc, sizeof(loc), "http://%s/", ws.lan_ip[0] ? ws.lan_ip : "192.168.50.1");
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", loc);
     return httpd_resp_send(req, NULL, 0);
 }
 
@@ -766,6 +780,252 @@ static esp_err_t handle_diag_http(httpd_req_t *req)
     return send_json_obj(req, "202 Accepted", obj);
 }
 
+static esp_err_t handle_repeater_profiles_get(httpd_req_t *req)
+{
+    if (!require_auth(req, false)) return ESP_OK;
+    app_config_t cfg;
+    config_store_get(&cfg);
+    cJSON *root = cJSON_CreateObject();
+    cJSON *arr = cJSON_AddArrayToObject(root, "profiles");
+    for (int i = 0; i < CONFIG_MAX_PROFILES; i++) {
+        if (cfg.backup_profiles[i].in_use) {
+            cJSON *it = cJSON_CreateObject();
+            cJSON_AddNumberToObject(it, "slot", i);
+            cJSON_AddStringToObject(it, "ssid", cfg.backup_profiles[i].ssid);
+            cJSON_AddBoolToObject(it, "password_configured", cfg.backup_profiles[i].pass[0] != '\0');
+            cJSON_AddItemToArray(arr, it);
+        }
+    }
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    return send_json_obj(req, "200 OK", root);
+}
+
+static esp_err_t handle_repeater_profiles_put(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    char err[96] = {0};
+    cJSON *body = read_json_body(req, err, sizeof(err));
+    if (!body) return send_err(req, "400 Bad Request", err);
+
+    cJSON *slot_j = cJSON_GetObjectItem(body, "slot");
+    cJSON *action_j = cJSON_GetObjectItem(body, "action");
+    int slot = cJSON_IsNumber(slot_j) ? slot_j->valueint : -1;
+    if (slot < 0 || slot >= CONFIG_MAX_PROFILES) {
+        cJSON_Delete(body);
+        return send_err(req, "400 Bad Request", "Slot profile khong hop le (0-2)");
+    }
+
+    app_config_t cfg;
+    config_store_get(&cfg);
+    if (cJSON_IsString(action_j) && strcmp(action_j->valuestring, "delete") == 0) {
+        mbedtls_platform_zeroize(&cfg.backup_profiles[slot], sizeof(cfg.backup_profiles[slot]));
+    } else {
+        cJSON *ssid_j = cJSON_GetObjectItem(body, "ssid");
+        cJSON *pass_j = cJSON_GetObjectItem(body, "password");
+        if (!cJSON_IsString(ssid_j) || !config_validate_ssid(ssid_j->valuestring, false)) {
+            cJSON_Delete(body);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+            return send_err(req, "400 Bad Request", "SSID du phong khong hop le");
+        }
+        const char *pw = cJSON_IsString(pass_j) ? pass_j->valuestring : "";
+        if (pw[0] != '\0' && !config_validate_wifi_password(pw, false)) {
+            cJSON_Delete(body);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+            return send_err(req, "400 Bad Request", "Mat khau Wi-Fi du phong phai tu 8-63 ky tu");
+        }
+        cfg.backup_profiles[slot].in_use = true;
+        strlcpy(cfg.backup_profiles[slot].ssid, ssid_j->valuestring, sizeof(cfg.backup_profiles[slot].ssid));
+        if (pw[0] != '\0') {
+            strlcpy(cfg.backup_profiles[slot].pass, pw, sizeof(cfg.backup_profiles[slot].pass));
+        }
+    }
+    cJSON_Delete(body);
+    esp_err_t ret = config_store_save(&cfg);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    if (ret != ESP_OK) return send_err(req, "500 Internal Server Error", "Loi luu NVS");
+    system_monitor_log("info", "Updated backup Wi-Fi profile slot %d", slot);
+    return send_json_str(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t handle_clients_acl_get(httpd_req_t *req)
+{
+    if (!require_auth(req, false)) return ESP_OK;
+    app_config_t cfg;
+    config_store_get(&cfg);
+    cJSON *root = cJSON_CreateObject();
+    const char *mstr = cfg.mac_filter_mode == MAC_FILTER_BLOCKLIST ? "blocklist" :
+                       (cfg.mac_filter_mode == MAC_FILTER_ALLOWLIST ? "allowlist" : "disabled");
+    cJSON_AddStringToObject(root, "mode", mstr);
+    cJSON *arr = cJSON_AddArrayToObject(root, "macs");
+    for (uint8_t i = 0; i < cfg.mac_rule_count && i < CONFIG_MAX_MAC_RULES; i++) {
+        char m[18];
+        snprintf(m, sizeof(m), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 cfg.mac_rules[i][0], cfg.mac_rules[i][1], cfg.mac_rules[i][2],
+                 cfg.mac_rules[i][3], cfg.mac_rules[i][4], cfg.mac_rules[i][5]);
+        cJSON_AddItemToArray(arr, cJSON_CreateString(m));
+    }
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    return send_json_obj(req, "200 OK", root);
+}
+
+static esp_err_t handle_clients_acl_put(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    char err[96] = {0};
+    cJSON *body = read_json_body(req, err, sizeof(err));
+    if (!body) return send_err(req, "400 Bad Request", err);
+
+    app_config_t cfg;
+    config_store_get(&cfg);
+
+    cJSON *mode_j = cJSON_GetObjectItem(body, "mode");
+    if (cJSON_IsString(mode_j)) {
+        if (strcmp(mode_j->valuestring, "blocklist") == 0) cfg.mac_filter_mode = MAC_FILTER_BLOCKLIST;
+        else if (strcmp(mode_j->valuestring, "allowlist") == 0) cfg.mac_filter_mode = MAC_FILTER_ALLOWLIST;
+        else cfg.mac_filter_mode = MAC_FILTER_DISABLED;
+    }
+
+    cJSON *macs_j = cJSON_GetObjectItem(body, "macs");
+    if (cJSON_IsArray(macs_j)) {
+        cfg.mac_rule_count = 0;
+        cJSON *it = NULL;
+        cJSON_ArrayForEach(it, macs_j) {
+            if (cfg.mac_rule_count >= CONFIG_MAX_MAC_RULES) break;
+            uint8_t parsed[6];
+            if (cJSON_IsString(it) && config_parse_mac(it->valuestring, parsed)) {
+                memcpy(cfg.mac_rules[cfg.mac_rule_count], parsed, 6);
+                cfg.mac_rule_count++;
+            } else {
+                cJSON_Delete(body);
+                mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+                return send_err(req, "400 Bad Request", "Dia chi MAC khong hop le (dinh dang AA:BB:CC:DD:EE:FF)");
+            }
+        }
+    }
+    cJSON_Delete(body);
+    esp_err_t ret = config_store_save(&cfg);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    if (ret != ESP_OK) return send_err(req, "500 Internal Server Error", "Loi luu ACL vao NVS");
+    wifi_manager_enforce_mac_acl();
+    system_monitor_log("info", "SoftAP MAC ACL updated");
+    return send_json_str(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t handle_diag_speedtest(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    char err[96] = {0};
+    cJSON *body = read_json_body(req, err, sizeof(err));
+    if (!body) return send_err(req, "400 Bad Request", err);
+    cJSON *url = cJSON_GetObjectItem(body, "url");
+    cJSON *to = cJSON_GetObjectItem(body, "timeout_ms");
+    const char *u = cJSON_IsString(url) ? url->valuestring : "";
+    int timeout_ms = cJSON_IsNumber(to) ? to->valueint : 8000;
+    if (!diagnostics_validate_url(u) || timeout_ms < 2000 || timeout_ms > 15000) {
+        cJSON_Delete(body);
+        return send_err(req, "400 Bad Request", "URL hoac timeout (2000-15000ms) khong hop le");
+    }
+    char job_id[JOB_ID_MAX_LEN];
+    if (app_job_create("spd", job_id, sizeof(job_id)) != ESP_OK) {
+        cJSON_Delete(body);
+        return send_err(req, "503 Service Unavailable", "Hang doi day");
+    }
+    diagnostics_start_speedtest(job_id, u, (uint32_t)timeout_ms);
+    cJSON_Delete(body);
+    cJSON *obj = cJSON_CreateObject();
+    cJSON_AddStringToObject(obj, "job_id", job_id);
+    cJSON_AddStringToObject(obj, "state", "queued");
+    return send_json_obj(req, "202 Accepted", obj);
+}
+
+static void delayed_reboot_task(void *arg);
+
+static esp_err_t handle_sys_ota(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    if (req->content_len < 65536 || req->content_len > 3 * 1024 * 1024) {
+        return send_err(req, "400 Bad Request", "Kich thuoc file firmware khong hop le (64KB - 3MB)");
+    }
+
+    char expected_sha[66] = {0};
+    httpd_req_get_hdr_value_str(req, "X-Expected-SHA256", expected_sha, sizeof(expected_sha));
+
+    const esp_partition_t *update_part = esp_ota_get_next_update_partition(NULL);
+    if (!update_part) {
+        return send_err(req, "500 Internal Server Error", "Khong tim thay phan vung OTA");
+    }
+
+    esp_ota_handle_t ota_hdl = 0;
+    esp_err_t ret = esp_ota_begin(update_part, OTA_WITH_SEQUENTIAL_WRITES, &ota_hdl);
+    if (ret != ESP_OK) {
+        return send_err(req, "500 Internal Server Error", "esp_ota_begin that bai");
+    }
+
+    char *buf = malloc(4096);
+    if (!buf) {
+        esp_ota_abort(ota_hdl);
+        return send_err(req, "500 Internal Server Error", "Out of memory");
+    }
+
+    mbedtls_sha256_context sha_ctx;
+    mbedtls_sha256_init(&sha_ctx);
+    mbedtls_sha256_starts(&sha_ctx, 0);
+
+    size_t remaining = req->content_len;
+    bool ok = true;
+    while (remaining > 0) {
+        size_t to_read = remaining > 4096 ? 4096 : remaining;
+        int r = httpd_req_recv(req, buf, to_read);
+        if (r <= 0) {
+            if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+            ok = false;
+            break;
+        }
+        mbedtls_sha256_update(&sha_ctx, (const unsigned char *)buf, (size_t)r);
+        if (esp_ota_write(ota_hdl, buf, (size_t)r) != ESP_OK) {
+            ok = false;
+            break;
+        }
+        remaining -= (size_t)r;
+    }
+    free(buf);
+
+    uint8_t digest[32];
+    mbedtls_sha256_finish(&sha_ctx, digest);
+    mbedtls_sha256_free(&sha_ctx);
+
+    char actual_sha[65];
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; i < 32; i++) {
+        actual_sha[i * 2] = hex[(digest[i] >> 4) & 0x0F];
+        actual_sha[i * 2 + 1] = hex[digest[i] & 0x0F];
+    }
+    actual_sha[64] = '\0';
+
+    if (!ok) {
+        esp_ota_abort(ota_hdl);
+        return send_err(req, "500 Internal Server Error", "Loi nhan/ghi du lieu OTA");
+    }
+    if (expected_sha[0] != '\0' && strcasecmp(expected_sha, actual_sha) != 0) {
+        esp_ota_abort(ota_hdl);
+        system_monitor_log("error", "OTA aborted: SHA-256 mismatch");
+        return send_err(req, "400 Bad Request", "SHA-256 khong khop; da huy cap nhat OTA");
+    }
+
+    if (esp_ota_end(ota_hdl) != ESP_OK || esp_ota_set_boot_partition(update_part) != ESP_OK) {
+        return send_err(req, "400 Bad Request", "File firmware khong hop le hoac loi xac thuc image");
+    }
+
+    system_monitor_log("warn", "Web OTA succeeded -> %s (SHA256=%.16s...), rebooting", update_part->label, actual_sha);
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddBoolToObject(res, "ok", true);
+    cJSON_AddStringToObject(res, "partition", update_part->label);
+    cJSON_AddStringToObject(res, "sha256", actual_sha);
+    esp_err_t sret = send_json_obj(req, "200 OK", res);
+    xTaskCreate(delayed_reboot_task, "ota_reboot", 2048, NULL, 5, NULL);
+    return sret;
+}
+
 static esp_err_t handle_sys_info(httpd_req_t *req)
 {
     if (!require_auth(req, false)) return ESP_OK;
@@ -777,6 +1037,9 @@ static esp_err_t handle_sys_info(httpd_req_t *req)
     cJSON_AddNumberToObject(obj, "cores", si.cores);
     cJSON_AddStringToObject(obj, "firmware", si.firmware);
     cJSON_AddStringToObject(obj, "idf_version", si.idf_version);
+    cJSON_AddStringToObject(obj, "running_partition", si.running_partition);
+    cJSON_AddBoolToObject(obj, "time_synced", si.time_synced);
+    cJSON_AddStringToObject(obj, "local_time", si.local_time);
     cJSON_AddNumberToObject(obj, "flash_mb", si.flash_mb);
     cJSON_AddNumberToObject(obj, "psram_total", si.psram_total);
     cJSON_AddNumberToObject(obj, "psram_free", si.psram_free);
@@ -799,6 +1062,7 @@ static esp_err_t handle_sys_logs(httpd_req_t *req)
         cJSON *it = cJSON_CreateObject();
         cJSON_AddNumberToObject(it, "seq", entries[i].seq);
         cJSON_AddNumberToObject(it, "uptime_s", entries[i].uptime_s);
+        cJSON_AddStringToObject(it, "time_str", entries[i].time_str);
         cJSON_AddStringToObject(it, "level", entries[i].level);
         cJSON_AddStringToObject(it, "message", entries[i].message);
         cJSON_AddItemToArray(arr, it);
@@ -964,7 +1228,7 @@ esp_err_t web_server_start(void)
     for (int i = 0; i < MAX_WS_CLIENTS; i++) s_ws_fds[i] = -1;
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 28;
+    cfg.max_uri_handlers = 38;
     cfg.max_open_sockets = 12;
     cfg.stack_size = 8192;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
@@ -981,6 +1245,9 @@ esp_err_t web_server_start(void)
         { .uri = "/app.css",                  .method = HTTP_GET,  .handler = handle_static_css },
         { .uri = "/app.js",                   .method = HTTP_GET,  .handler = handle_static_js },
         { .uri = "/favicon.ico",              .method = HTTP_GET,  .handler = handle_favicon },
+        { .uri = "/generate_204",             .method = HTTP_GET,  .handler = handle_captive_redirect },
+        { .uri = "/hotspot-detect.html",      .method = HTTP_GET,  .handler = handle_captive_redirect },
+        { .uri = "/connecttest.txt",          .method = HTTP_GET,  .handler = handle_captive_redirect },
 
         { .uri = "/api/v1/auth/status",       .method = HTTP_GET,  .handler = handle_auth_status },
         { .uri = "/api/v1/auth/setup",        .method = HTTP_POST, .handler = handle_auth_setup },
@@ -998,16 +1265,22 @@ esp_err_t web_server_start(void)
         { .uri = "/api/v1/repeater/config",   .method = HTTP_PUT,  .handler = handle_repeater_config_put },
         { .uri = "/api/v1/repeater/connect",  .method = HTTP_POST, .handler = handle_repeater_connect },
         { .uri = "/api/v1/repeater/toggle",   .method = HTTP_POST, .handler = handle_repeater_toggle },
+        { .uri = "/api/v1/repeater/profiles", .method = HTTP_GET,  .handler = handle_repeater_profiles_get },
+        { .uri = "/api/v1/repeater/profiles", .method = HTTP_PUT,  .handler = handle_repeater_profiles_put },
         { .uri = "/api/v1/repeater/restart",  .method = HTTP_POST, .handler = handle_repeater_restart },
 
         { .uri = "/api/v1/clients",           .method = HTTP_GET,  .handler = handle_clients },
+        { .uri = "/api/v1/clients/acl",       .method = HTTP_GET,  .handler = handle_clients_acl_get },
+        { .uri = "/api/v1/clients/acl",       .method = HTTP_PUT,  .handler = handle_clients_acl_put },
 
         { .uri = "/api/v1/diagnostics/ping",  .method = HTTP_POST, .handler = handle_diag_ping },
         { .uri = "/api/v1/diagnostics/dns",   .method = HTTP_POST, .handler = handle_diag_dns },
         { .uri = "/api/v1/diagnostics/http",  .method = HTTP_POST, .handler = handle_diag_http },
+        { .uri = "/api/v1/diagnostics/speedtest", .method = HTTP_POST, .handler = handle_diag_speedtest },
 
         { .uri = "/api/v1/system/info",       .method = HTTP_GET,  .handler = handle_sys_info },
         { .uri = "/api/v1/system/logs",       .method = HTTP_GET,  .handler = handle_sys_logs },
+        { .uri = "/api/v1/system/ota",        .method = HTTP_POST, .handler = handle_sys_ota },
         { .uri = "/api/v1/system/restart",    .method = HTTP_POST, .handler = handle_sys_restart },
         { .uri = "/api/v1/system/factory-reset", .method = HTTP_POST, .handler = handle_sys_factory_reset },
 

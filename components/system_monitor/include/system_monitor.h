@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
@@ -15,6 +16,7 @@ extern "C" {
 typedef struct {
     uint32_t seq;
     uint32_t uptime_s;
+    char time_str[12];
     char level[8];
     char message[SYSMON_LOG_MSG_LEN];
 } sysmon_log_entry_t;
@@ -25,6 +27,9 @@ typedef struct {
     uint8_t cores;
     char firmware[16];
     char idf_version[32];
+    char running_partition[16];
+    bool time_synced;
+    char local_time[32];
     uint32_t flash_mb;
     uint32_t psram_total;
     uint32_t psram_free;
@@ -37,6 +42,7 @@ typedef struct {
 typedef void (*sysmon_log_cb_t)(const char *level, const char *message);
 
 esp_err_t system_monitor_init(void);
+void system_monitor_start_sntp(void);
 void system_monitor_set_log_cb(sysmon_log_cb_t cb);
 void system_monitor_log(const char *level, const char *fmt, ...);
 void system_monitor_get_info(sysmon_info_t *out_info);

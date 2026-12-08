@@ -5,5 +5,5 @@ idf_component_register(
         "../../web/index.html"
         "../../web/app.css"
         "../../web/app.js"
-    REQUIRES esp_http_server lwip json mbedtls esp_timer config_store app_core wifi_manager auth_manager diagnostics system_monitor
+    REQUIRES esp_http_server app_update lwip json mbedtls esp_timer config_store app_core wifi_manager auth_manager diagnostics system_monitor
 )

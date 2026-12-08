@@ -22,7 +22,8 @@
 typedef enum {
     DIAG_PING = 1,
     DIAG_DNS,
-    DIAG_HTTP
+    DIAG_HTTP,
+    DIAG_SPEEDTEST
 } diag_type_t;
 
 typedef struct {
@@ -249,6 +250,82 @@ static void run_http(const diag_msg_t *m)
     free(json);
 }
 
+static void run_speedtest(const diag_msg_t *m)
+{
+    app_job_update(m->job_id, JOB_STATE_RUNNING, 15, "Dang do toc do tai xuong...", NULL);
+
+    int timeout_ms = (m->param >= 2000 && m->param <= 15000) ? (int)m->param : 8000;
+    esp_http_client_config_t cfg = {
+        .url = m->target,
+        .method = HTTP_METHOD_GET,
+        .timeout_ms = timeout_ms,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .buffer_size = 4096
+    };
+
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) {
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, "Khong khoi tao duoc HTTP client", NULL);
+        return;
+    }
+
+    esp_err_t ret = esp_http_client_open(client, 0);
+    if (ret != ESP_OK) {
+        esp_http_client_cleanup(client);
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, esp_err_to_name(ret), NULL);
+        return;
+    }
+
+    esp_http_client_fetch_headers(client);
+    int status = esp_http_client_get_status_code(client);
+
+    char *buf = malloc(4096);
+    if (!buf) {
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, "Out of memory", NULL);
+        return;
+    }
+
+    int64_t t0 = esp_timer_get_time();
+    int64_t deadline = t0 + ((int64_t)timeout_ms * 1000LL);
+    uint32_t total_bytes = 0;
+    const uint32_t max_bytes = 2 * 1024 * 1024; /* Cap at 2 MB */
+
+    while (total_bytes < max_bytes && esp_timer_get_time() < deadline) {
+        int r = esp_http_client_read(client, buf, 4096);
+        if (r <= 0) break;
+        total_bytes += (uint32_t)r;
+    }
+
+    int64_t dur_us = esp_timer_get_time() - t0;
+    if (dur_us < 1000) dur_us = 1000;
+    double dur_ms = (double)dur_us / 1000.0;
+    double kbps = ((double)total_bytes / 1024.0) / ((double)dur_us / 1000000.0);
+    double mbps = ((double)total_bytes * 8.0) / (double)dur_us;
+
+    free(buf);
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "url", m->target);
+    cJSON_AddNumberToObject(root, "status_code", status);
+    cJSON_AddNumberToObject(root, "bytes", total_bytes);
+    cJSON_AddNumberToObject(root, "duration_ms", (int)dur_ms);
+    cJSON_AddNumberToObject(root, "kbps", (int)kbps);
+    cJSON_AddNumberToObject(root, "mbps", ((int)(mbps * 100.0)) / 100.0);
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+
+    if (total_bytes > 0) {
+        app_job_update(m->job_id, JOB_STATE_DONE, 100, "Do toc do hoan tat", json);
+    } else {
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, "Khong nhan duoc du lieu tu may chu", json);
+    }
+    free(json);
+}
+
 static void run_internet_probe(void)
 {
     wifi_runtime_status_t wst;
@@ -294,6 +371,7 @@ static void diag_worker_task(void *arg)
             if (msg.type == DIAG_PING) run_ping(&msg);
             else if (msg.type == DIAG_DNS) run_dns(&msg);
             else if (msg.type == DIAG_HTTP) run_http(&msg);
+            else if (msg.type == DIAG_SPEEDTEST) run_speedtest(&msg);
         }
 
         int64_t now = esp_timer_get_time();
@@ -343,6 +421,15 @@ esp_err_t diagnostics_start_http(const char *job_id, const char *url, uint32_t t
 {
     if (!s_queue || !job_id || !diagnostics_validate_url(url)) return ESP_ERR_INVALID_ARG;
     diag_msg_t m = { .type = DIAG_HTTP, .param = timeout_ms };
+    strlcpy(m.job_id, job_id, sizeof(m.job_id));
+    strlcpy(m.target, url, sizeof(m.target));
+    return (xQueueSend(s_queue, &m, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+esp_err_t diagnostics_start_speedtest(const char *job_id, const char *url, uint32_t timeout_ms)
+{
+    if (!s_queue || !job_id || !diagnostics_validate_url(url)) return ESP_ERR_INVALID_ARG;
+    diag_msg_t m = { .type = DIAG_SPEEDTEST, .param = timeout_ms };
     strlcpy(m.job_id, job_id, sizeof(m.job_id));
     strlcpy(m.target, url, sizeof(m.target));
     return (xQueueSend(s_queue, &m, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;

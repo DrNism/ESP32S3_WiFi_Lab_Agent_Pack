@@ -5,6 +5,7 @@ let ws = null;
 let currentPage = 'dashboard';
 let statusTimer = null;
 let repeaterEnabled = true;
+let aclMacs = [];
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -221,6 +222,22 @@ function renderChannelChart(nets) {
             '<text x="' + (x + 13) + '" y="' + (h - 8) + '" fill="#94a3b8" font-size="11" text-anchor="middle">C' + ch + '</text>';
   }
   $('ch-chart').innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="150">' + bars + '</svg>';
+
+  /* Recommend cleanest non-overlapping channel among 1, 6, 11 */
+  const score = {1: 0, 6: 0, 11: 0};
+  nets.forEach(n => {
+    const wgt = Math.max(1, 100 + Number(n.rssi || -90));
+    [1, 6, 11].forEach(c => {
+      const d = Math.abs(Number(n.channel || 0) - c);
+      if (d <= 2) score[c] += wgt * (3 - d);
+    });
+  });
+  const best = [1, 6, 11].sort((a, b) => score[a] - score[b])[0];
+  const rec = $('an-rec');
+  if (rec) {
+    rec.classList.remove('hidden');
+    rec.textContent = 'Gợi ý kênh 2.4 GHz ít nhiễu nhất: Kênh ' + best + ' (điểm nhiễu — K1: ' + score[1] + ', K6: ' + score[6] + ', K11: ' + score[11] + ')';
+  }
 }
 
 async function loadRssiHistory() {
@@ -274,8 +291,64 @@ async function loadClients() {
     const list = d.clients || [];
     $('cl-count').textContent = list.length;
     $('cl-body').innerHTML = list.length ? list.map(c =>
-      '<tr><td>' + esc(c.mac) + '</td><td>' + esc(c.aid) + '</td><td>' + esc(c.ip || 'Chưa cấp') + '</td><td>' + fmtDur(c.connected_seconds) + '</td></tr>'
-    ).join('') : '<tr><td colspan="4" class="muted">Chưa có thiết bị nào kết nối.</td></tr>';
+      '<tr><td>' + esc(c.mac) + '</td><td>' + esc(c.aid) + '</td><td>' + esc(c.ip || 'Chưa cấp') + '</td><td>' + fmtDur(c.connected_seconds) +
+      '</td><td><button type="button" class="btn ghost add-acl-mac" data-mac="' + esc(c.mac) + '">+ ACL</button></td></tr>'
+    ).join('') : '<tr><td colspan="5" class="muted">Chưa có thiết bị nào kết nối.</td></tr>';
+    document.querySelectorAll('.add-acl-mac').forEach(b => {
+      b.onclick = () => {
+        const m = b.getAttribute('data-mac');
+        if (m && aclMacs.indexOf(m) === -1 && aclMacs.length < 8) {
+          aclMacs.push(m);
+          renderAclList();
+          toast('Đã thêm ' + m + ' vào danh sách ACL (nhấn Lưu & Áp dụng)');
+        }
+      };
+    });
+  } catch (_) {}
+}
+
+function renderAclList() {
+  const el = $('acl-list');
+  if (!el) return;
+  if (!aclMacs.length) {
+    el.innerHTML = '<div class="muted small">Danh sách MAC trống.</div>';
+    return;
+  }
+  el.innerHTML = aclMacs.map((m, idx) =>
+    '<span class="pill" style="display:inline-flex;align-items:center;gap:6px;margin:4px">' + esc(m) +
+    ' <button type="button" class="btn ghost rm-acl" data-idx="' + idx + '" style="min-height:24px;padding:2px 6px">x</button></span>'
+  ).join('');
+  document.querySelectorAll('.rm-acl').forEach(b => {
+    b.onclick = () => { aclMacs.splice(Number(b.getAttribute('data-idx')), 1); renderAclList(); };
+  });
+}
+
+async function loadAcl() {
+  try {
+    const d = await api('/clients/acl');
+    $('acl-mode').value = d.mode || 'disabled';
+    aclMacs = Array.isArray(d.macs) ? d.macs.slice() : [];
+    renderAclList();
+  } catch (_) {}
+}
+
+async function loadProfiles() {
+  try {
+    const d = await api('/repeater/profiles');
+    const list = d.profiles || [];
+    $('prof-body').innerHTML = list.length ? list.map(p =>
+      '<tr><td>Slot ' + (p.slot + 1) + '</td><td>' + esc(p.ssid) + '</td><td>' + (p.password_configured ? 'Đã lưu' : 'Mở') +
+      '</td><td><button type="button" class="btn ghost del-prof" data-slot="' + p.slot + '">Xóa</button></td></tr>'
+    ).join('') : '<tr><td colspan="4" class="muted">Chưa có mạng dự phòng nào.</td></tr>';
+    document.querySelectorAll('.del-prof').forEach(b => {
+      b.onclick = async () => {
+        try {
+          await api('/repeater/profiles', {method: 'PUT', body: JSON.stringify({slot: Number(b.getAttribute('data-slot')), action: 'delete'})});
+          toast('Đã xóa mạng dự phòng');
+          loadProfiles();
+        } catch (e) { toast('Lỗi: ' + e.message); }
+      };
+    });
   } catch (_) {}
 }
 
@@ -284,8 +357,9 @@ async function loadSystemInfo() {
     const i = await api('/system/info');
     const rows = [
       ['Model chip', esc(i.model) + ' (Rev ' + esc(i.chip_rev) + ', ' + esc(i.cores) + ' lõi)'],
-      ['Firmware', esc(i.firmware)],
+      ['Firmware', esc(i.firmware) + ' (' + esc(i.running_partition || '--') + ')'],
       ['ESP-IDF', esc(i.idf_version)],
+      ['Giờ hệ thống (UTC+7)', esc(i.local_time || '--')],
       ['Flash', esc(i.flash_mb) + ' MB'],
       ['PSRAM', fmtBytes(i.psram_free) + ' trống / ' + fmtBytes(i.psram_total)],
       ['Internal Heap', fmtBytes(i.heap_free) + ' trống (min ' + fmtBytes(i.heap_min) + ')'],
@@ -299,7 +373,7 @@ async function loadSystemInfo() {
 async function loadLogs() {
   try {
     const d = await api('/system/logs?limit=100');
-    const lines = (d.logs || []).map(l => '[' + l.uptime_s + 's][' + l.level.toUpperCase() + '] ' + l.message);
+    const lines = (d.logs || []).map(l => '[' + (l.time_str ? l.time_str : (l.uptime_s + 's')) + '][' + l.level.toUpperCase() + '] ' + l.message);
     $('sys-logs').textContent = lines.join('\n') || '(Chưa có log)';
   } catch (_) {}
 }
@@ -320,16 +394,16 @@ function switchPage(page) {
   document.querySelectorAll('.nav-item,.mnav-item').forEach(b => b.classList.toggle('active', b.getAttribute('data-page') === page));
   const titles = {dashboard:'Tổng quan',repeater:'Cấu hình Repeater',clients:'Thiết bị kết nối',analyzer:'Phân tích Wi-Fi',diagnostics:'Chẩn đoán mạng',system:'Hệ thống'};
   $('page-title').textContent = titles[page] || page;
-  if (page === 'repeater') loadRepeaterConfig();
-  if (page === 'clients') loadClients();
+  if (page === 'repeater') { loadRepeaterConfig(); loadProfiles(); }
+  if (page === 'clients') { loadClients(); loadAcl(); }
   if (page === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
   if (page === 'system') { loadSystemInfo(); loadLogs(); }
 }
 
 function refreshAll() {
   refreshStatus();
-  if (currentPage === 'repeater') loadRepeaterConfig();
-  if (currentPage === 'clients') loadClients();
+  if (currentPage === 'repeater') { loadRepeaterConfig(); loadProfiles(); }
+  if (currentPage === 'clients') { loadClients(); loadAcl(); }
   if (currentPage === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
   if (currentPage === 'system') { loadSystemInfo(); loadLogs(); }
 }
@@ -455,6 +529,86 @@ $('form-dns').onsubmit = (e) => {
 $('form-http').onsubmit = (e) => {
   e.preventDefault();
   runDiag('/diagnostics/http', {url: $('dg-http-url').value.trim(), timeout_ms: Number($('dg-http-to').value)}, $('out-http'), e.target.querySelector('button'));
+};
+
+$('form-speed').onsubmit = (e) => {
+  e.preventDefault();
+  runDiag('/diagnostics/speedtest', {url: $('dg-spd-url').value.trim(), timeout_ms: Number($('dg-spd-to').value)}, $('out-speed'), e.target.querySelector('button'));
+};
+
+$('btn-export-report').onclick = async () => {
+  try {
+    const [st, info, cl, logs] = await Promise.all([api('/status'), api('/system/info'), api('/clients'), api('/system/logs?limit=100')]);
+    const blob = new Blob([JSON.stringify({exported_at: new Date().toISOString(), status: st, system: info, clients: cl, logs: logs}, null, 2)], {type: 'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'esp32s3-wifilab-report.json';
+    a.click();
+    toast('Đã tải xuống báo cáo JSON');
+  } catch (e) { toast('Lỗi xuất báo cáo: ' + e.message); }
+};
+
+$('form-profile').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api('/repeater/profiles', {method: 'PUT', body: JSON.stringify({
+      slot: Number($('pf-slot').value), ssid: $('pf-ssid').value.trim(), password: $('pf-pass').value
+    })});
+    $('pf-ssid').value = ''; $('pf-pass').value = '';
+    toast('Đã lưu mạng Wi-Fi dự phòng');
+    loadProfiles();
+  } catch (ex) { toast('Lỗi: ' + ex.message); }
+};
+
+$('btn-acl-add').onclick = () => {
+  const m = $('acl-new-mac').value.trim().toUpperCase();
+  if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(m)) { toast('Định dạng MAC phải là AA:BB:CC:DD:EE:FF'); return; }
+  if (aclMacs.length >= 8) { toast('Tối đa 8 địa chỉ MAC'); return; }
+  if (aclMacs.indexOf(m) === -1) aclMacs.push(m);
+  $('acl-new-mac').value = '';
+  renderAclList();
+};
+
+$('btn-acl-save').onclick = async () => {
+  try {
+    await api('/clients/acl', {method: 'PUT', body: JSON.stringify({mode: $('acl-mode').value, macs: aclMacs})});
+    toast('Đã lưu & áp dụng MAC ACL');
+    setTimeout(loadClients, 800);
+  } catch (e) { toast('Lỗi: ' + e.message); }
+};
+
+$('form-ota').onsubmit = (e) => {
+  e.preventDefault();
+  const f = $('ota-file').files[0];
+  if (!f) { toast('Chưa chọn file .bin'); return; }
+  const btn = $('btn-ota-upload'), st = $('ota-status');
+  btn.disabled = true;
+  st.className = 'msg info';
+  st.textContent = 'Đang tải firmware lên ESP32-S3 (0%)...';
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/v1/system/ota', true);
+  xhr.withCredentials = true;
+  if (csrfToken) xhr.setRequestHeader('X-CSRF-Token', csrfToken);
+  const sha = $('ota-sha').value.trim();
+  if (sha) xhr.setRequestHeader('X-Expected-SHA256', sha);
+  xhr.upload.onprogress = (ev) => {
+    if (ev.lengthComputable) st.textContent = 'Đang tải lên: ' + Math.round((ev.loaded / ev.total) * 100) + '%';
+  };
+  xhr.onload = () => {
+    btn.disabled = false;
+    try {
+      const r = JSON.parse(xhr.responseText || '{}');
+      if (xhr.status === 200 && r.ok) {
+        st.className = 'msg info';
+        st.textContent = 'Cập nhật OTA thành công vào ' + r.partition + ' (SHA256: ' + (r.sha256 || '').slice(0, 16) + '...). Thiết bị đang khởi động lại!';
+      } else {
+        st.className = 'msg error';
+        st.textContent = 'Lỗi OTA: ' + (r.error || ('HTTP ' + xhr.status));
+      }
+    } catch (_) { st.className = 'msg error'; st.textContent = 'Lỗi phản hồi OTA'; }
+  };
+  xhr.onerror = () => { btn.disabled = false; st.className = 'msg error'; st.textContent = 'Mất kết nối trong quá trình OTA'; };
+  xhr.send(f);
 };
 
 $('form-chg-pass').onsubmit = async (e) => {

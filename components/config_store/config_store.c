@@ -41,7 +41,8 @@ typedef struct {
     char dhcp_end[CONFIG_IP_STR_LEN];
 
     bool auto_reconnect;
-} app_config_v1_t;
+    bool repeater_enabled;
+} app_config_v2_t;
 
 static void build_default_config(app_config_t *cfg)
 {
@@ -77,6 +78,9 @@ static bool validate_loaded_config(const app_config_t *cfg)
         return false;
     }
     if (cfg->ap_max_clients < 1 || cfg->ap_max_clients > 8) {
+        return false;
+    }
+    if (cfg->mac_filter_mode > MAC_FILTER_ALLOWLIST || cfg->mac_rule_count > CONFIG_MAX_MAC_RULES) {
         return false;
     }
     char err[64];
@@ -120,43 +124,39 @@ esp_err_t config_store_init(void)
             memset(&loaded, 0, sizeof(loaded));
             ret = nvs_get_blob(handle, NVS_KEY_BLOB, &loaded, &len);
             nvs_close(handle);
-            if (ret == ESP_OK && loaded.schema_version == 1) {
-                loaded.schema_version = CONFIG_SCHEMA_VERSION;
-                loaded.repeater_enabled = true;
-                if (validate_loaded_config(&loaded)) {
-                    s_cfg = loaded;
-                    s_initialized = true;
-                    config_store_save(&s_cfg);
-                    ESP_LOGI(TAG, "Migrated NVS config schema v1 -> v2 cleanly (ap_ssid=%s)", s_cfg.ap_ssid);
-                }
-            } else if (ret == ESP_OK && validate_loaded_config(&loaded)) {
+            if (ret == ESP_OK && validate_loaded_config(&loaded)) {
                 s_cfg = loaded;
                 ESP_LOGI(TAG, "Loaded config schema v%lu (provisioned=%d, ap_ssid=%s, repeater_enabled=%d)",
                          (unsigned long)s_cfg.schema_version, s_cfg.provisioned, s_cfg.ap_ssid, s_cfg.repeater_enabled);
             } else {
-                ESP_LOGW(TAG, "Stored v2 config invalid; using safe defaults");
+                ESP_LOGW(TAG, "Stored v3 config invalid; using safe defaults");
             }
             mbedtls_platform_zeroize(&loaded, sizeof(loaded));
-        } else if (ret == ESP_OK && len == sizeof(app_config_v1_t)) {
-            app_config_v1_t v1;
-            memset(&v1, 0, sizeof(v1));
-            ret = nvs_get_blob(handle, NVS_KEY_BLOB, &v1, &len);
+        } else if (ret == ESP_OK && len == sizeof(app_config_v2_t)) {
+            app_config_v2_t old;
+            memset(&old, 0, sizeof(old));
+            ret = nvs_get_blob(handle, NVS_KEY_BLOB, &old, &len);
             nvs_close(handle);
-            if (ret == ESP_OK && v1.schema_version == 1) {
+            if (ret == ESP_OK && (old.schema_version == 1 || old.schema_version == 2)) {
                 app_config_t migrated;
                 memset(&migrated, 0, sizeof(migrated));
-                memcpy(&migrated, &v1, sizeof(app_config_v1_t));
+                memcpy(&migrated, &old, sizeof(app_config_v2_t));
+                if (old.schema_version == 1) {
+                    migrated.repeater_enabled = true;
+                }
                 migrated.schema_version = CONFIG_SCHEMA_VERSION;
-                migrated.repeater_enabled = true;
+                migrated.mac_filter_mode = MAC_FILTER_DISABLED;
+                migrated.mac_rule_count = 0;
                 if (validate_loaded_config(&migrated)) {
                     s_cfg = migrated;
                     s_initialized = true;
                     config_store_save(&s_cfg);
-                    ESP_LOGI(TAG, "Migrated NVS config schema v1 -> v2 cleanly (ap_ssid=%s)", s_cfg.ap_ssid);
+                    ESP_LOGI(TAG, "Migrated NVS config schema v%lu -> v%d cleanly (ap_ssid=%s)",
+                             (unsigned long)old.schema_version, CONFIG_SCHEMA_VERSION, s_cfg.ap_ssid);
                 }
                 mbedtls_platform_zeroize(&migrated, sizeof(migrated));
             }
-            mbedtls_platform_zeroize(&v1, sizeof(v1));
+            mbedtls_platform_zeroize(&old, sizeof(old));
         } else {
             nvs_close(handle);
             ESP_LOGW(TAG, "Stored config schema mismatch (ret=%s, len=%u); using safe defaults",
@@ -322,6 +322,23 @@ bool config_validate_lan_settings(const char *ip_s, const char *mask_s,
     if (ip >= start && ip <= end) {
         snprintf(err_buf, err_buf_len, "LAN IP khong duoc nam trong dai cap phat DHCP");
         return false;
+    }
+    return true;
+}
+
+bool config_parse_mac(const char *mac_str, uint8_t out_mac[6])
+{
+    if (!mac_str || !out_mac || strlen(mac_str) != 17) {
+        return false;
+    }
+    unsigned int b[6];
+    if (sscanf(mac_str, "%02x:%02x:%02x:%02x:%02x:%02x",
+               &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) != 6) {
+        return false;
+    }
+    for (int i = 0; i < 6; i++) {
+        if (b[i] > 0xFF) return false;
+        out_mac[i] = (uint8_t)b[i];
     }
     return true;
 }

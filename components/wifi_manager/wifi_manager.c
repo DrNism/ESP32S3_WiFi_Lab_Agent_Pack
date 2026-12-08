@@ -31,6 +31,7 @@ typedef enum {
     WM_MSG_CMD_CONNECT,
     WM_MSG_CMD_APPLY_CONFIG,
     WM_MSG_CMD_SET_REPEATER,
+    WM_MSG_CMD_CHECK_MAC_ACL,
     WM_MSG_CMD_RESTART,
     WM_MSG_RECONNECT_TICK
 } wm_msg_type_t;
@@ -82,6 +83,7 @@ static bool s_nat_active = false;
 static uint32_t s_backoff_ms = 2000;
 static int64_t s_next_reconnect_us = 0;
 static uint32_t s_auth_fail_count = 0;
+static int s_active_profile_idx = -1; /* -1 = primary, 0..2 = backup_profiles */
 static uint32_t s_active_lan_ip_host = 0;
 static uint32_t s_active_lan_mask_host = 0;
 
@@ -232,17 +234,64 @@ static esp_err_t apply_ap_wifi_config(const app_config_t *cfg)
     return ret;
 }
 
-static esp_err_t apply_sta_wifi_config_and_connect(const app_config_t *cfg)
+static bool is_mac_allowed_on_softap(const app_config_t *cfg, const uint8_t mac[6])
 {
-    if (!cfg->upstream_configured || cfg->upstream_ssid[0] == '\0') {
+    if (cfg->mac_filter_mode == MAC_FILTER_DISABLED) {
+        return true;
+    }
+    bool listed = false;
+    for (uint8_t i = 0; i < cfg->mac_rule_count && i < CONFIG_MAX_MAC_RULES; i++) {
+        if (memcmp(cfg->mac_rules[i], mac, 6) == 0) {
+            listed = true;
+            break;
+        }
+    }
+    if (cfg->mac_filter_mode == MAC_FILTER_BLOCKLIST) {
+        return !listed;
+    }
+    /* MAC_FILTER_ALLOWLIST: if list is empty, allow all to avoid self-lockout */
+    if (cfg->mac_rule_count == 0) {
+        return true;
+    }
+    return listed;
+}
+
+static void enforce_softap_mac_acl_now(void)
+{
+    app_config_t cfg;
+    config_store_get(&cfg);
+    if (cfg.mac_filter_mode == MAC_FILTER_DISABLED) {
+        mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+        return;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (int i = 0; i < WIFI_MGR_MAX_CLIENTS; i++) {
+        if (s_clients[i].active && !is_mac_allowed_on_softap(&cfg, s_clients[i].mac)) {
+            uint16_t aid = s_clients[i].aid;
+            uint8_t mac[6];
+            memcpy(mac, s_clients[i].mac, 6);
+            xSemaphoreGive(s_mutex);
+            system_monitor_log("warn", "SoftAP MAC ACL rejected %02X:%02X:%02X:%02X:%02X:%02X",
+                               mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+            esp_wifi_deauth_sta(aid);
+            xSemaphoreTake(s_mutex, portMAX_DELAY);
+        }
+    }
+    xSemaphoreGive(s_mutex);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+}
+
+static esp_err_t apply_sta_creds_and_connect(const char *ssid, const char *pass)
+{
+    if (!ssid || ssid[0] == '\0') {
         return ESP_ERR_INVALID_STATE;
     }
 
     wifi_config_t sta_cfg;
     memset(&sta_cfg, 0, sizeof(sta_cfg));
-    strlcpy((char *)sta_cfg.sta.ssid, cfg->upstream_ssid, sizeof(sta_cfg.sta.ssid));
-    strlcpy((char *)sta_cfg.sta.password, cfg->upstream_pass, sizeof(sta_cfg.sta.password));
-    sta_cfg.sta.threshold.authmode = (cfg->upstream_pass[0] == '\0') ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK;
+    strlcpy((char *)sta_cfg.sta.ssid, ssid, sizeof(sta_cfg.sta.ssid));
+    strlcpy((char *)sta_cfg.sta.password, pass ? pass : "", sizeof(sta_cfg.sta.password));
+    sta_cfg.sta.threshold.authmode = (!pass || pass[0] == '\0') ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK;
     sta_cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     sta_cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
 
@@ -254,13 +303,22 @@ static esp_err_t apply_sta_wifi_config_and_connect(const app_config_t *cfg)
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     strlcpy(s_status.sta_state, "connecting", sizeof(s_status.sta_state));
-    strlcpy(s_status.sta_ssid, cfg->upstream_ssid, sizeof(s_status.sta_ssid));
+    strlcpy(s_status.sta_ssid, ssid, sizeof(s_status.sta_ssid));
     s_status.sta_last_error[0] = '\0';
     xSemaphoreGive(s_mutex);
 
     s_sta_connecting = true;
     app_core_set_state(APP_STATE_CONNECTING_UPSTREAM, "Connecting to upstream Wi-Fi");
     return esp_wifi_connect();
+}
+
+static esp_err_t apply_sta_wifi_config_and_connect(const app_config_t *cfg)
+{
+    if (!cfg->upstream_configured || cfg->upstream_ssid[0] == '\0') {
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_active_profile_idx = -1;
+    return apply_sta_creds_and_connect(cfg->upstream_ssid, cfg->upstream_pass);
 }
 
 static void disable_nat_if_active(void)
@@ -406,6 +464,9 @@ static void wifi_ip_event_handler(void *arg, esp_event_base_t event_base,
             char payload[64];
             snprintf(payload, sizeof(payload), "{\"count\":%u}", (unsigned)cnt);
             app_core_emit_event("client", payload);
+
+            wm_msg_t acl_msg = { .type = WM_MSG_CMD_CHECK_MAC_ACL };
+            xQueueSend(s_queue, &acl_msg, 0);
         } else if (event_id == WIFI_EVENT_AP_STADISCONNECTED) {
             wifi_event_ap_stadisconnected_t *ev = (wifi_event_ap_stadisconnected_t *)event_data;
             xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -586,10 +647,36 @@ static void wifi_mgr_task(void *arg)
                 s_next_reconnect_us = 0;
                 xSemaphoreTake(s_mutex, portMAX_DELAY);
                 s_status.reconnect_attempts++;
+                uint32_t att = s_status.reconnect_attempts;
                 xSemaphoreGive(s_mutex);
-                system_monitor_log("info", "Reconnecting to upstream '%s' (attempt %lu)",
-                                   cfg.upstream_ssid, (unsigned long)s_status.reconnect_attempts);
-                apply_sta_wifi_config_and_connect(&cfg);
+
+                /* Failover to backup profile every 3 failed attempts if configured */
+                const char *target_ssid = cfg.upstream_ssid;
+                const char *target_pass = cfg.upstream_pass;
+                if (att > 0 && (att % 3) == 0) {
+                    for (int step = 0; step < CONFIG_MAX_PROFILES + 1; step++) {
+                        s_active_profile_idx++;
+                        if (s_active_profile_idx >= CONFIG_MAX_PROFILES) {
+                            s_active_profile_idx = -1;
+                            break;
+                        }
+                        if (cfg.backup_profiles[s_active_profile_idx].in_use &&
+                            cfg.backup_profiles[s_active_profile_idx].ssid[0] != '\0') {
+                            break;
+                        }
+                    }
+                }
+                if (s_active_profile_idx >= 0 && s_active_profile_idx < CONFIG_MAX_PROFILES &&
+                    cfg.backup_profiles[s_active_profile_idx].in_use) {
+                    target_ssid = cfg.backup_profiles[s_active_profile_idx].ssid;
+                    target_pass = cfg.backup_profiles[s_active_profile_idx].pass;
+                    system_monitor_log("warn", "Failover to backup Wi-Fi profile '%s' (attempt %lu)",
+                                       target_ssid, (unsigned long)att);
+                } else {
+                    system_monitor_log("info", "Reconnecting to upstream '%s' (attempt %lu)",
+                                       target_ssid, (unsigned long)att);
+                }
+                apply_sta_creds_and_connect(target_ssid, target_pass);
             } else {
                 s_next_reconnect_us = 0;
             }
@@ -639,6 +726,7 @@ static void wifi_mgr_task(void *arg)
                                s_status.sta_ip, s_status.sta_gateway,
                                (unsigned)ap_info.primary, (int)ap_info.rssi);
 
+            system_monitor_start_sntp();
             app_core_set_state(APP_STATE_UPSTREAM_CONNECTED, "STA obtained IPv4");
 
             /* If transactional config apply was waiting for upstream connect, commit now! */
@@ -838,6 +926,11 @@ static void wifi_mgr_task(void *arg)
             break;
         }
 
+        case WM_MSG_CMD_CHECK_MAC_ACL: {
+            enforce_softap_mac_acl_now();
+            break;
+        }
+
         case WM_MSG_CMD_RESTART: {
             system_monitor_log("info", "Restarting Wi-Fi service...");
             disable_nat_if_active();
@@ -977,6 +1070,13 @@ esp_err_t wifi_manager_set_repeater_enabled(bool enabled)
 {
     if (!s_queue) return ESP_ERR_INVALID_STATE;
     wm_msg_t msg = { .type = WM_MSG_CMD_SET_REPEATER, .test_upstream = enabled };
+    return (xQueueSend(s_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+esp_err_t wifi_manager_enforce_mac_acl(void)
+{
+    if (!s_queue) return ESP_ERR_INVALID_STATE;
+    wm_msg_t msg = { .type = WM_MSG_CMD_CHECK_MAC_ACL };
     return (xQueueSend(s_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
 }
 

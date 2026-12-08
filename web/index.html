@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>ESP32-S3 WiFi Lab — Quản trị</title>
-<link rel="stylesheet" href="/app.css?v=3">
+<link rel="stylesheet" href="/app.css?v=4">
 </head>
 <body>
 <div id="boot-loading" class="auth-wrap"><div class="auth-card"><h2>ESP32-S3 WiFi Lab</h2><p id="boot-msg" class="muted">Đang tải giao diện quản trị...</p></div></div>
@@ -194,6 +194,34 @@
           <button type="button" id="btn-rep-restart" class="btn ghost">Khởi động lại dịch vụ Wi-Fi</button>
         </div>
       </form>
+
+      <div class="card">
+        <h3>3. Wi-Fi nguồn dự phòng (Tự động chuyển khi mất mạng chính)</h3>
+        <p class="muted small">Lưu tối đa 3 mạng dự phòng. Nếu mạng chính mất kết nối sau 3 lần thử, ESP32 sẽ tự chuyển sang mạng dự phòng.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Slot</th><th>SSID dự phòng</th><th>Mật khẩu</th><th>Thao tác</th></tr></thead>
+            <tbody id="prof-body"><tr><td colspan="4" class="muted">Chưa có mạng dự phòng nào.</td></tr></tbody>
+          </table>
+        </div>
+        <form id="form-profile" class="grid form-grid" style="margin-top:12px">
+          <div>
+            <label for="pf-slot">Slot (0–2)</label>
+            <select id="pf-slot"><option value="0">Slot 1</option><option value="1">Slot 2</option><option value="2">Slot 3</option></select>
+          </div>
+          <div>
+            <label for="pf-ssid">SSID dự phòng</label>
+            <input id="pf-ssid" type="text" maxlength="32" required placeholder="Tên Wi-Fi dự phòng">
+          </div>
+          <div>
+            <label for="pf-pass">Mật khẩu (8–63 ký tự)</label>
+            <input id="pf-pass" type="password" maxlength="63" placeholder="Mật khẩu Wi-Fi dự phòng">
+          </div>
+          <div style="display:flex;align-items:flex-end">
+            <button type="submit" class="btn primary full">Lưu mạng dự phòng</button>
+          </div>
+        </form>
+      </div>
     </section>
 
     <!-- PAGE: CLIENTS -->
@@ -206,9 +234,35 @@
         <p class="muted small">Chỉ hiển thị thông tin thật từ Wi-Fi driver và bảng thuê DHCP (không hiển thị hostname nếu chưa thu thập được; không hỗ trợ ngắt kết nối/deauth trong bản MVP).</p>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>MAC</th><th>AID</th><th>IP được cấp (DHCP)</th><th>Thời gian kết nối</th></tr></thead>
-            <tbody id="cl-body"><tr><td colspan="4" class="muted">Chưa có thiết bị nào kết nối.</td></tr></tbody>
+            <thead><tr><th>MAC</th><th>AID</th><th>IP được cấp (DHCP)</th><th>Thời gian kết nối</th><th>ACL</th></tr></thead>
+            <tbody id="cl-body"><tr><td colspan="5" class="muted">Chưa có thiết bị nào kết nối.</td></tr></tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Kiểm soát truy cập MAC trên SoftAP (Allowlist / Blocklist)</h3>
+        <p class="muted small">Chỉ áp dụng cho thiết bị kết nối vào chính SoftAP của ESP32. Tối đa 8 địa chỉ MAC.</p>
+        <div class="grid form-grid">
+          <div>
+            <label for="acl-mode">Chế độ lọc MAC</label>
+            <select id="acl-mode">
+              <option value="disabled">Tắt (Cho phép mọi thiết bị có mật khẩu)</option>
+              <option value="blocklist">Blocklist (Chặn các MAC trong danh sách)</option>
+              <option value="allowlist">Allowlist (Chỉ cho phép MAC trong danh sách)</option>
+            </select>
+          </div>
+          <div>
+            <label for="acl-new-mac">Thêm địa chỉ MAC (AA:BB:CC:DD:EE:FF)</label>
+            <div class="btn-row" style="margin-top:0">
+              <input id="acl-new-mac" type="text" placeholder="AA:BB:CC:DD:EE:FF" style="flex:1">
+              <button type="button" id="btn-acl-add" class="btn ghost">Thêm</button>
+            </div>
+          </div>
+        </div>
+        <div id="acl-list" style="margin-top:10px"></div>
+        <div class="btn-row">
+          <button type="button" id="btn-acl-save" class="btn primary">Lưu &amp; Áp dụng MAC ACL</button>
         </div>
       </div>
     </section>
@@ -224,6 +278,7 @@
           <button id="btn-an-scan" class="btn primary">Quét phân tích</button>
         </div>
         <div id="an-meta" class="muted small">Chưa có dữ liệu quét.</div>
+        <div id="an-rec" class="msg info hidden"></div>
         <div id="ch-chart" class="chart-box"></div>
       </div>
       <div class="card">
@@ -271,6 +326,25 @@
           <button type="submit" class="btn primary">Kiểm tra HTTP/HTTPS</button>
           <pre id="out-http" class="code-out">Chưa chạy.</pre>
         </form>
+
+        <form id="form-speed" class="card">
+          <h3>Đo tốc độ tải xuống (Speed Test)</h3>
+          <label for="dg-spd-url">URL file kiểm thử (tối đa 2 MB)</label>
+          <input id="dg-spd-url" type="url" value="http://speed.cloudflare.com/__down?bytes=1000000" required maxlength="150">
+          <label for="dg-spd-to">Timeout (ms, 2000–15000)</label>
+          <input id="dg-spd-to" type="number" min="2000" max="15000" value="8000" required>
+          <button type="submit" class="btn primary">Chạy đo tốc độ</button>
+          <pre id="out-speed" class="code-out">Chưa chạy.</pre>
+        </form>
+      </div>
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h3>Xuất báo cáo chẩn đoán &amp; nhật ký</h3>
+            <p class="muted small">Tải xuống file JSON gồm trạng thái mạng, thông số phần cứng, client và 100 dòng nhật ký gần nhất.</p>
+          </div>
+          <button type="button" id="btn-export-report" class="btn primary">Tải xuống báo cáo (JSON)</button>
+        </div>
       </div>
     </section>
 
@@ -299,6 +373,21 @@
         <pre id="sys-logs" class="code-out tall"></pre>
       </div>
 
+      <div class="card">
+        <h3>Cập nhật Firmware qua Web (Web OTA + SHA-256 &amp; Rollback)</h3>
+        <p class="muted small">Tải lên file <code>esp32s3_wifi_lab.bin</code>. Hệ thống ghi vào phân vùng OTA dự phòng, kiểm tra mã băm SHA-256 và tự động rollback về bản cũ nếu firmware mới lỗi khởi động.</p>
+        <form id="form-ota">
+          <label for="ota-file">Chọn file firmware (.bin)</label>
+          <input id="ota-file" type="file" accept=".bin" required>
+          <label for="ota-sha">SHA-256 kỳ vọng (tuỳ chọn, 64 ký tự hex)</label>
+          <input id="ota-sha" type="text" maxlength="64" placeholder="Để trống nếu bỏ qua đối chiếu thủ công">
+          <div id="ota-status" class="msg info hidden"></div>
+          <div class="btn-row">
+            <button type="submit" id="btn-ota-upload" class="btn primary">Tải lên &amp; Cập nhật OTA</button>
+          </div>
+        </form>
+      </div>
+
       <div class="card danger-zone">
         <h3>Thao tác nguồn &amp; Khôi phục gốc</h3>
         <div class="btn-row">
@@ -324,6 +413,6 @@
   </nav>
 </div>
 
-<script src="/app.js?v=3"></script>
+<script src="/app.js?v=4"></script>
 </body>
 </html>

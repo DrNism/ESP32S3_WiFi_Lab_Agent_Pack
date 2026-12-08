@@ -1,4 +1,5 @@
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "config_store.h"
 #include "system_monitor.h"
 #include "app_core.h"
@@ -19,4 +20,7 @@ void app_main(void)
     ESP_ERROR_CHECK(wifi_manager_init());
     ESP_ERROR_CHECK(diagnostics_init());
     ESP_ERROR_CHECK(web_server_start());
+
+    /* Mark OTA image valid after all critical services initialized cleanly */
+    esp_ota_mark_app_valid_cancel_rollback();
 }
