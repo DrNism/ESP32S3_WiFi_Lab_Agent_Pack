@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>ESP32-S3 WiFi Lab — Quản trị</title>
+<link rel="stylesheet" href="/app.css?v=3">
+</head>
+<body>
+<div id="boot-loading" class="auth-wrap"><div class="auth-card"><h2>ESP32-S3 WiFi Lab</h2><p id="boot-msg" class="muted">Đang tải giao diện quản trị...</p></div></div>
+<script>window.onerror=function(m,s,l){var e=document.getElementById('boot-msg');if(e)e.textContent='Lỗi JS: '+m+' (dòng '+l+')';};</script>
+<div id="auth-screen" class="auth-wrap hidden">
+  <div class="auth-card">
+    <div class="brand-row">
+      <div class="brand-dot"></div>
+      <div>
+        <h1>ESP32-S3 WiFi Lab</h1>
+        <p class="muted">Thiết bị Wi-Fi Repeater &amp; Chẩn đoán mạng nội bộ</p>
+      </div>
+    </div>
+    <div class="notice warn">
+      <strong>Lưu ý bảo mật HTTP nội bộ:</strong> Giao diện chạy qua HTTP trên mạng SoftAP cục bộ (không mã hóa đầu cuối). Chỉ sử dụng trên mạng tin cậy và đổi mật khẩu mạnh ngay lần đầu.
+    </div>
+    <form id="setup-form" class="hidden">
+      <h2>Thiết lập lần đầu</h2>
+      <p class="muted">Tạo mật khẩu quản trị viên (tối thiểu 12 ký tự) để bảo vệ trang cấu hình.</p>
+      <label for="setup-pass">Mật khẩu quản trị mới</label>
+      <input id="setup-pass" type="password" minlength="12" maxlength="64" required autocomplete="new-password" placeholder="Tối thiểu 12 ký tự">
+      <label for="setup-pass2">Nhập lại mật khẩu</label>
+      <input id="setup-pass2" type="password" minlength="12" maxlength="64" required autocomplete="new-password" placeholder="Xác nhận mật khẩu">
+      <div id="setup-err" class="msg error hidden"></div>
+      <button type="submit" class="btn primary full">Hoàn tất thiết lập &amp; Đăng nhập</button>
+    </form>
+    <form id="login-form" class="hidden">
+      <h2>Đăng nhập quản trị</h2>
+      <label for="login-pass">Mật khẩu quản trị</label>
+      <input id="login-pass" type="password" maxlength="64" required autocomplete="current-password" placeholder="Nhập mật khẩu quản trị">
+      <div id="login-err" class="msg error hidden"></div>
+      <button type="submit" class="btn primary full">Đăng nhập</button>
+    </form>
+  </div>
+</div>
+
+<div id="app-shell" class="shell hidden">
+  <aside class="sidebar">
+    <div class="brand-row">
+      <div class="brand-dot"></div>
+      <div>
+        <div class="brand-title">ESP32-S3 WiFi Lab</div>
+        <div class="brand-sub" id="sb-state">Đang tải...</div>
+      </div>
+    </div>
+    <nav class="nav-list" id="nav-list">
+      <button class="nav-item active" data-page="dashboard">Tổng quan</button>
+      <button class="nav-item" data-page="repeater">Cấu hình Repeater</button>
+      <button class="nav-item" data-page="clients">Thiết bị kết nối</button>
+      <button class="nav-item" data-page="analyzer">Phân tích Wi-Fi</button>
+      <button class="nav-item" data-page="diagnostics">Chẩn đoán mạng</button>
+      <button class="nav-item" data-page="system">Hệ thống</button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="ws-pill" id="ws-pill">WS: Đang kết nối</div>
+      <button id="btn-logout" class="btn ghost full">Đăng xuất</button>
+    </div>
+  </aside>
+
+  <main class="main-area">
+    <header class="topbar">
+      <h2 id="page-title">Tổng quan</h2>
+      <div class="top-actions">
+        <span class="pill" id="top-nat-pill">NAT: --</span>
+        <button id="btn-refresh" class="btn ghost">Làm mới</button>
+      </div>
+    </header>
+
+    <div class="notice warn compact">
+      HTTP cục bộ qua SoftAP — truy cập trực tiếp qua IP gateway LAN. Không sử dụng trên mạng không tin cậy.
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- PAGE: DASHBOARD -->
+    <section id="page-dashboard" class="page active">
+      <div class="grid cards">
+        <div class="card">
+          <div class="card-label">Wi-Fi Upstream (WAN)</div>
+          <div class="card-val" id="d-up-state">--</div>
+          <div class="card-meta" id="d-up-meta">SSID: -- | RSSI: -- | Kênh: --</div>
+          <div class="card-meta" id="d-up-ip">IP: -- | GW: --</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Repeater SoftAP (LAN)</div>
+          <div class="card-val" id="d-ap-ssid">--</div>
+          <div class="card-meta" id="d-ap-ip">Gateway LAN: -- | Kênh: --</div>
+          <div class="card-meta" id="d-ap-dns">DNS cấp cho client: --</div>
+        </div>
+        <div class="card">
+          <div class="card-label">IPv4 NAT / Forwarding</div>
+          <div class="card-val" id="d-nat-state">--</div>
+          <div class="card-meta" id="d-inet-state">Internet: --</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Client &amp; Tài nguyên</div>
+          <div class="card-val"><span id="d-clients">0</span> thiết bị</div>
+          <div class="card-meta" id="d-uptime">Uptime: --</div>
+          <div class="card-meta" id="d-mem">Heap: -- | PSRAM: --</div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Trạng thái máy trạng thái (State Machine)</h3>
+        <div class="kv-row"><span>Trạng thái hiện tại:</span><strong id="d-app-state">--</strong></div>
+        <div class="kv-row"><span>Chuyển trạng thái gần nhất:</span><span id="d-app-reason">--</span></div>
+        <div class="kv-row"><span>Lỗi upstream gần nhất:</span><span id="d-up-err" class="muted">Không có</span></div>
+      </div>
+    </section>
+
+    <!-- PAGE: REPEATER SETUP -->
+    <section id="page-repeater" class="page">
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h3>Trạng thái Repeater: <span id="rep-en-badge" class="pill">--</span></h3>
+            <p class="muted small">Tắt Repeater sẽ ngắt kết nối Wi-Fi nguồn &amp; tắt NAT chuyển tiếp Internet, nhưng <strong>vẫn giữ SoftAP quản trị</strong> để bạn bật lại bất cứ lúc nào.</p>
+          </div>
+          <button id="btn-rep-toggle" class="btn warn-btn">Tắt Repeater</button>
+        </div>
+      </div>
+
+      <div class="notice info">
+        <strong>Lưu ý dùng chung radio 2.4 GHz:</strong> ESP32-S3 có một bộ thu phát Wi-Fi 2.4 GHz duy nhất. Khi STA kết nối router upstream, kênh của SoftAP sẽ tự động theo kênh của router upstream và không thể chọn kênh độc lập.
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h3>1. Quét &amp; Chọn Wi-Fi Upstream</h3>
+          <button id="btn-rep-scan" class="btn primary">Quét Wi-Fi 2.4 GHz</button>
+        </div>
+        <div id="rep-scan-status" class="muted small"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>SSID</th><th>Kênh</th><th>RSSI</th><th>Bảo mật</th><th>Chọn</th></tr></thead>
+            <tbody id="rep-scan-body"><tr><td colspan="5" class="muted">Nhấn "Quét Wi-Fi 2.4 GHz" để tìm mạng xung quanh.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <form id="repeater-form" class="card">
+        <h3>2. Cấu hình Upstream, SoftAP &amp; LAN Subnet</h3>
+        <div class="grid form-grid">
+          <div>
+            <label for="f-up-ssid">SSID Upstream (hỗ trợ nhập tay SSID ẩn)</label>
+            <input id="f-up-ssid" type="text" maxlength="32" placeholder="Tên Wi-Fi nguồn">
+          </div>
+          <div>
+            <label for="f-up-pass">Mật khẩu Upstream <span id="f-up-pass-badge" class="badge"></span></label>
+            <input id="f-up-pass" type="password" maxlength="64" placeholder="Để trống nếu giữ nguyên mật khẩu cũ">
+          </div>
+          <div>
+            <label for="f-ap-ssid">Tên SoftAP phát lại (SSID)</label>
+            <input id="f-ap-ssid" type="text" minlength="1" maxlength="32" required>
+          </div>
+          <div>
+            <label for="f-ap-pass">Mật khẩu SoftAP (8–63 ký tự) <span id="f-ap-pass-badge" class="badge"></span></label>
+            <input id="f-ap-pass" type="password" maxlength="63" placeholder="Để trống nếu giữ nguyên mật khẩu cũ">
+          </div>
+          <div>
+            <label for="f-ap-max">Số client tối đa (1–8)</label>
+            <input id="f-ap-max" type="number" min="1" max="8" value="4" required>
+          </div>
+          <div>
+            <label for="f-lan-ip">LAN Gateway IP (RFC1918)</label>
+            <input id="f-lan-ip" type="text" required placeholder="192.168.50.1">
+          </div>
+          <div>
+            <label for="f-lan-mask">Subnet Mask</label>
+            <input id="f-lan-mask" type="text" required placeholder="255.255.255.0">
+          </div>
+          <div>
+            <label for="f-dhcp-start">DHCP Pool bắt đầu</label>
+            <input id="f-dhcp-start" type="text" required placeholder="192.168.50.100">
+          </div>
+          <div>
+            <label for="f-dhcp-end">DHCP Pool kết thúc</label>
+            <input id="f-dhcp-end" type="text" required placeholder="192.168.50.180">
+          </div>
+          <div class="check-wrap">
+            <label><input id="f-auto-rec" type="checkbox" checked> Tự động kết nối lại upstream (Auto Reconnect)</label>
+          </div>
+        </div>
+        <div id="rep-job-box" class="msg info hidden"></div>
+        <div class="btn-row">
+          <button type="submit" id="btn-rep-save" class="btn primary">Kiểm thử &amp; Áp dụng (Test &amp; Apply)</button>
+          <button type="button" id="btn-rep-connect" class="btn ghost">Kết nối lại Upstream</button>
+          <button type="button" id="btn-rep-restart" class="btn ghost">Khởi động lại dịch vụ Wi-Fi</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- PAGE: CLIENTS -->
+    <section id="page-clients" class="page">
+      <div class="card">
+        <div class="row-between">
+          <h3>Thiết bị đang kết nối SoftAP (<span id="cl-count">0</span>)</h3>
+          <button id="btn-cl-refresh" class="btn ghost">Cập nhật</button>
+        </div>
+        <p class="muted small">Chỉ hiển thị thông tin thật từ Wi-Fi driver và bảng thuê DHCP (không hiển thị hostname nếu chưa thu thập được; không hỗ trợ ngắt kết nối/deauth trong bản MVP).</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>MAC</th><th>AID</th><th>IP được cấp (DHCP)</th><th>Thời gian kết nối</th></tr></thead>
+            <tbody id="cl-body"><tr><td colspan="4" class="muted">Chưa có thiết bị nào kết nối.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE: WI-FI ANALYZER -->
+    <section id="page-analyzer" class="page">
+      <div class="notice info">
+        Quét Wi-Fi 2.4 GHz có thể làm gián đoạn nhẹ lưu lượng Wi-Fi trong 1–2 giây. Công cụ chỉ đọc metadata beacon hợp pháp, không hỗ trợ monitor mode/raw packet capture.
+      </div>
+      <div class="card">
+        <div class="row-between">
+          <h3>Phân bố kênh 2.4 GHz (Kênh 1–13)</h3>
+          <button id="btn-an-scan" class="btn primary">Quét phân tích</button>
+        </div>
+        <div id="an-meta" class="muted small">Chưa có dữ liệu quét.</div>
+        <div id="ch-chart" class="chart-box"></div>
+      </div>
+      <div class="card">
+        <h3>Lịch sử RSSI Upstream (dBm)</h3>
+        <div id="rssi-chart" class="chart-box"></div>
+      </div>
+      <div class="card">
+        <h3>Danh sách điểm phát sóng (AP)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>SSID</th><th>BSSID</th><th>Kênh</th><th>RSSI (dBm)</th><th>Bảo mật</th></tr></thead>
+            <tbody id="an-body"><tr><td colspan="5" class="muted">Chưa có dữ liệu.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE: DIAGNOSTICS -->
+    <section id="page-diagnostics" class="page">
+      <div class="grid form-grid">
+        <form id="form-ping" class="card">
+          <h3>ICMP Ping</h3>
+          <label for="dg-ping-host">Host / IP</label>
+          <input id="dg-ping-host" type="text" value="8.8.8.8" required maxlength="128">
+          <label for="dg-ping-cnt">Số gói (1–10)</label>
+          <input id="dg-ping-cnt" type="number" min="1" max="10" value="4" required>
+          <button type="submit" class="btn primary">Chạy Ping</button>
+          <pre id="out-ping" class="code-out">Chưa chạy.</pre>
+        </form>
+
+        <form id="form-dns" class="card">
+          <h3>Phân giải tên miền (DNS)</h3>
+          <label for="dg-dns-host">Hostname</label>
+          <input id="dg-dns-host" type="text" value="example.com" required maxlength="128">
+          <button type="submit" class="btn primary">Kiểm tra DNS</button>
+          <pre id="out-dns" class="code-out">Chưa chạy.</pre>
+        </form>
+
+        <form id="form-http" class="card">
+          <h3>Kiểm tra HTTP/HTTPS</h3>
+          <label for="dg-http-url">URL (http:// hoặc https://)</label>
+          <input id="dg-http-url" type="url" value="https://example.com" required maxlength="150">
+          <label for="dg-http-to">Timeout (ms, 1000–10000)</label>
+          <input id="dg-http-to" type="number" min="1000" max="10000" value="5000" required>
+          <button type="submit" class="btn primary">Kiểm tra HTTP/HTTPS</button>
+          <pre id="out-http" class="code-out">Chưa chạy.</pre>
+        </form>
+      </div>
+    </section>
+
+    <!-- PAGE: SYSTEM -->
+    <section id="page-system" class="page">
+      <div class="grid form-grid">
+        <div class="card">
+          <h3>Thông tin phần cứng &amp; Firmware</h3>
+          <div id="sys-info-box" class="kv-list"></div>
+        </div>
+        <form id="form-chg-pass" class="card">
+          <h3>Đổi mật khẩu quản trị</h3>
+          <label for="cp-old">Mật khẩu hiện tại</label>
+          <input id="cp-old" type="password" required maxlength="64">
+          <label for="cp-new">Mật khẩu mới (tối thiểu 12 ký tự)</label>
+          <input id="cp-new" type="password" required minlength="12" maxlength="64">
+          <button type="submit" class="btn primary">Cập nhật mật khẩu</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h3>Nhật ký hệ thống (Ring Buffer)</h3>
+          <button id="btn-logs-refresh" class="btn ghost">Tải lại log</button>
+        </div>
+        <pre id="sys-logs" class="code-out tall"></pre>
+      </div>
+
+      <div class="card danger-zone">
+        <h3>Thao tác nguồn &amp; Khôi phục gốc</h3>
+        <div class="btn-row">
+          <button id="btn-sys-reboot" class="btn warn-btn">Khởi động lại ESP32-S3</button>
+        </div>
+        <hr>
+        <p class="muted small">Factory Reset sẽ xóa toàn bộ cấu hình Wi-Fi và mật khẩu quản trị trong NVS, đưa thiết bị về chế độ thiết lập ban đầu. Nhập chính xác <code>RESET-WIFILAB</code> để xác nhận:</p>
+        <div class="btn-row">
+          <input id="f-reset-confirm" type="text" placeholder="Nhập RESET-WIFILAB">
+          <button id="btn-sys-reset" class="btn danger">Khôi phục cài đặt gốc</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="mobile-nav" id="mobile-nav">
+    <button class="mnav-item active" data-page="dashboard">Tổng quan</button>
+    <button class="mnav-item" data-page="repeater">Repeater</button>
+    <button class="mnav-item" data-page="clients">Clients</button>
+    <button class="mnav-item" data-page="analyzer">Wi-Fi</button>
+    <button class="mnav-item" data-page="diagnostics">Chẩn đoán</button>
+    <button class="mnav-item" data-page="system">Hệ thống</button>
+  </nav>
+</div>
+
+<script src="/app.js?v=3"></script>
+</body>
+</html>

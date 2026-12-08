@@ -1,0 +1,349 @@
+#include "diagnostics.h"
+#include "app_core.h"
+#include "wifi_manager.h"
+#include "system_monitor.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "lwip/netdb.h"
+#include "lwip/sockets.h"
+#include "ping/ping_sock.h"
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+#include "esp_timer.h"
+#include "cJSON.h"
+
+typedef enum {
+    DIAG_PING = 1,
+    DIAG_DNS,
+    DIAG_HTTP
+} diag_type_t;
+
+typedef struct {
+    diag_type_t type;
+    char job_id[JOB_ID_MAX_LEN];
+    char target[160];
+    uint32_t param;
+} diag_msg_t;
+
+typedef struct {
+    SemaphoreHandle_t done_sem;
+    uint32_t sent;
+    uint32_t recv;
+    uint32_t total_ms;
+    uint32_t min_ms;
+    uint32_t max_ms;
+} ping_ctx_t;
+
+static QueueHandle_t s_queue = NULL;
+static SemaphoreHandle_t s_mutex = NULL;
+static internet_status_t s_inet = { .state = "unknown", .last_check_ms = -1, .last_check_uptime_s = 0 };
+
+bool diagnostics_validate_host(const char *host)
+{
+    if (!host) return false;
+    size_t len = strlen(host);
+    if (len == 0 || len > 128) return false;
+    for (size_t i = 0; i < len; i++) {
+        char c = host[i];
+        if (!(isalnum((unsigned char)c) || c == '.' || c == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool diagnostics_validate_url(const char *url)
+{
+    if (!url) return false;
+    size_t len = strlen(url);
+    if (len < 10 || len > 150) return false;
+    if (strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)url[i];
+        if (c <= 0x20 || c >= 0x7F) return false;
+    }
+    return true;
+}
+
+static void on_ping_success(esp_ping_handle_t hdl, void *args)
+{
+    ping_ctx_t *ctx = (ping_ctx_t *)args;
+    uint32_t elapsed = 0;
+    esp_ping_get_profile(hdl, ESP_PING_PROF_TIMEGAP, &elapsed, sizeof(elapsed));
+    ctx->recv++;
+    ctx->total_ms += elapsed;
+    if (ctx->min_ms == 0 || elapsed < ctx->min_ms) ctx->min_ms = elapsed;
+    if (elapsed > ctx->max_ms) ctx->max_ms = elapsed;
+}
+
+static void on_ping_timeout(esp_ping_handle_t hdl, void *args)
+{
+    (void)hdl;
+    (void)args;
+}
+
+static void on_ping_end(esp_ping_handle_t hdl, void *args)
+{
+    ping_ctx_t *ctx = (ping_ctx_t *)args;
+    esp_ping_get_profile(hdl, ESP_PING_PROF_REQUEST, &ctx->sent, sizeof(ctx->sent));
+    esp_ping_get_profile(hdl, ESP_PING_PROF_REPLY, &ctx->recv, sizeof(ctx->recv));
+    xSemaphoreGive(ctx->done_sem);
+}
+
+static void run_ping(const diag_msg_t *m)
+{
+    app_job_update(m->job_id, JOB_STATE_RUNNING, 20, "Dang phan giai va ping...", NULL);
+
+    struct addrinfo hints = { .ai_family = AF_INET };
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(m->target, NULL, &hints, &res) != 0 || !res) {
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, "Khong phan giai duoc dia chi host", NULL);
+        return;
+    }
+
+    struct sockaddr_in *sa = (struct sockaddr_in *)res->ai_addr;
+    ip_addr_t target_ip;
+    target_ip.type = IPADDR_TYPE_V4;
+    target_ip.u_addr.ip4.addr = sa->sin_addr.s_addr;
+    char resolved_str[16];
+    inet_ntop(AF_INET, &sa->sin_addr, resolved_str, sizeof(resolved_str));
+    freeaddrinfo(res);
+
+    ping_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.done_sem = xSemaphoreCreateBinary();
+    if (!ctx.done_sem) {
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, "Out of memory", NULL);
+        return;
+    }
+
+    esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+    cfg.target_addr = target_ip;
+    cfg.count = (m->param >= 1 && m->param <= 10) ? m->param : 4;
+    cfg.interval_ms = 500;
+    cfg.timeout_ms = 1500;
+
+    esp_ping_callbacks_t cbs = {
+        .cb_args = &ctx,
+        .on_ping_success = on_ping_success,
+        .on_ping_timeout = on_ping_timeout,
+        .on_ping_end = on_ping_end
+    };
+
+    esp_ping_handle_t hdl = NULL;
+    if (esp_ping_new_session(&cfg, &cbs, &hdl) != ESP_OK) {
+        vSemaphoreDelete(ctx.done_sem);
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, "Khong tao duoc phien ICMP ping", NULL);
+        return;
+    }
+
+    esp_ping_start(hdl);
+    xSemaphoreTake(ctx.done_sem, pdMS_TO_TICKS(cfg.count * 2500 + 3000));
+    esp_ping_stop(hdl);
+    esp_ping_delete_session(hdl);
+    vSemaphoreDelete(ctx.done_sem);
+
+    uint32_t avg_ms = ctx.recv ? (ctx.total_ms / ctx.recv) : 0;
+    uint32_t loss_pct = ctx.sent ? ((ctx.sent - ctx.recv) * 100 / ctx.sent) : 100;
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "host", m->target);
+    cJSON_AddStringToObject(root, "resolved_ip", resolved_str);
+    cJSON_AddNumberToObject(root, "sent", ctx.sent);
+    cJSON_AddNumberToObject(root, "received", ctx.recv);
+    cJSON_AddNumberToObject(root, "loss_pct", loss_pct);
+    cJSON_AddNumberToObject(root, "avg_ms", avg_ms);
+    cJSON_AddNumberToObject(root, "min_ms", ctx.min_ms);
+    cJSON_AddNumberToObject(root, "max_ms", ctx.max_ms);
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+
+    app_job_update(m->job_id, JOB_STATE_DONE, 100,
+                   ctx.recv > 0 ? "Ping thanh cong" : "Ping timeout 100%", json);
+    free(json);
+}
+
+static void run_dns(const diag_msg_t *m)
+{
+    app_job_update(m->job_id, JOB_STATE_RUNNING, 30, "Dang truy van DNS...", NULL);
+
+    int64_t t0 = esp_timer_get_time();
+    struct addrinfo hints = { .ai_family = AF_INET };
+    struct addrinfo *res = NULL;
+    int err = getaddrinfo(m->target, NULL, &hints, &res);
+    uint32_t ms = (uint32_t)((esp_timer_get_time() - t0) / 1000LL);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "hostname", m->target);
+    cJSON_AddNumberToObject(root, "latency_ms", ms);
+
+    if (err == 0 && res) {
+        struct sockaddr_in *sa = (struct sockaddr_in *)res->ai_addr;
+        char ip_str[16];
+        inet_ntop(AF_INET, &sa->sin_addr, ip_str, sizeof(ip_str));
+        freeaddrinfo(res);
+        cJSON_AddBoolToObject(root, "success", true);
+        cJSON_AddStringToObject(root, "ip", ip_str);
+        char *json = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+        app_job_update(m->job_id, JOB_STATE_DONE, 100, "Phan giai DNS thanh cong", json);
+        free(json);
+    } else {
+        cJSON_AddBoolToObject(root, "success", false);
+        cJSON_AddNullToObject(root, "ip");
+        char *json = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, "Khong phan giai duoc ten mien", json);
+        free(json);
+    }
+}
+
+static void run_http(const diag_msg_t *m)
+{
+    app_job_update(m->job_id, JOB_STATE_RUNNING, 30, "Dang kiem tra ket noi HTTP/HTTPS...", NULL);
+
+    int timeout_ms = (m->param >= 1000 && m->param <= 10000) ? (int)m->param : 5000;
+    esp_http_client_config_t cfg = {
+        .url = m->target,
+        .method = HTTP_METHOD_HEAD,
+        .timeout_ms = timeout_ms,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .disable_auto_redirect = false,
+        .max_redirection_count = 2
+    };
+
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) {
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, "Khong khoi tao duoc HTTP client", NULL);
+        return;
+    }
+
+    int64_t t0 = esp_timer_get_time();
+    esp_err_t ret = esp_http_client_perform(client);
+    uint32_t ms = (uint32_t)((esp_timer_get_time() - t0) / 1000LL);
+    int status = (ret == ESP_OK) ? esp_http_client_get_status_code(client) : 0;
+    esp_http_client_cleanup(client);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "url", m->target);
+    cJSON_AddBoolToObject(root, "success", ret == ESP_OK);
+    cJSON_AddNumberToObject(root, "status_code", status);
+    cJSON_AddNumberToObject(root, "latency_ms", ms);
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+
+    if (ret == ESP_OK) {
+        app_job_update(m->job_id, JOB_STATE_DONE, 100, "Ket noi HTTP/HTTPS thanh cong", json);
+    } else {
+        app_job_update(m->job_id, JOB_STATE_FAILED, 100, esp_err_to_name(ret), json);
+    }
+    free(json);
+}
+
+static void run_internet_probe(void)
+{
+    wifi_runtime_status_t wst;
+    wifi_manager_get_status(&wst);
+    if (strcmp(wst.sta_state, "connected") != 0) {
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        strlcpy(s_inet.state, "unreachable", sizeof(s_inet.state));
+        s_inet.last_check_ms = -1;
+        xSemaphoreGive(s_mutex);
+        return;
+    }
+
+    /* Quick lightweight connectivity check (no RTC/TLS clock dependency on fresh boot) */
+    esp_http_client_config_t cfg = {
+        .url = "http://connectivitycheck.gstatic.com/generate_204",
+        .method = HTTP_METHOD_GET,
+        .timeout_ms = 4000
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) return;
+
+    int64_t t0 = esp_timer_get_time();
+    esp_err_t ret = esp_http_client_perform(client);
+    int32_t ms = (int32_t)((esp_timer_get_time() - t0) / 1000LL);
+    int code = (ret == ESP_OK) ? esp_http_client_get_status_code(client) : 0;
+    esp_http_client_cleanup(client);
+
+    bool ok = (ret == ESP_OK && code >= 200 && code < 400);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    strlcpy(s_inet.state, ok ? "reachable" : "unreachable", sizeof(s_inet.state));
+    s_inet.last_check_ms = ok ? ms : -1;
+    s_inet.last_check_uptime_s = (uint32_t)(esp_timer_get_time() / 1000000ULL);
+    xSemaphoreGive(s_mutex);
+}
+
+static void diag_worker_task(void *arg)
+{
+    diag_msg_t msg;
+    int64_t last_probe_us = 0;
+
+    while (1) {
+        if (xQueueReceive(s_queue, &msg, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            if (msg.type == DIAG_PING) run_ping(&msg);
+            else if (msg.type == DIAG_DNS) run_dns(&msg);
+            else if (msg.type == DIAG_HTTP) run_http(&msg);
+        }
+
+        int64_t now = esp_timer_get_time();
+        if ((now - last_probe_us) >= 30000000LL) {
+            last_probe_us = now;
+            run_internet_probe();
+        }
+    }
+}
+
+esp_err_t diagnostics_init(void)
+{
+    s_mutex = xSemaphoreCreateMutex();
+    s_queue = xQueueCreate(8, sizeof(diag_msg_t));
+    if (!s_mutex || !s_queue) return ESP_ERR_NO_MEM;
+    xTaskCreate(diag_worker_task, "diag_worker", 8192, NULL, 4, NULL);
+    return ESP_OK;
+}
+
+void diagnostics_get_internet_status(internet_status_t *out_status)
+{
+    if (!out_status || !s_mutex) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    *out_status = s_inet;
+    xSemaphoreGive(s_mutex);
+}
+
+esp_err_t diagnostics_start_ping(const char *job_id, const char *host, uint8_t count)
+{
+    if (!s_queue || !job_id || !diagnostics_validate_host(host)) return ESP_ERR_INVALID_ARG;
+    diag_msg_t m = { .type = DIAG_PING, .param = count };
+    strlcpy(m.job_id, job_id, sizeof(m.job_id));
+    strlcpy(m.target, host, sizeof(m.target));
+    return (xQueueSend(s_queue, &m, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+esp_err_t diagnostics_start_dns(const char *job_id, const char *hostname)
+{
+    if (!s_queue || !job_id || !diagnostics_validate_host(hostname)) return ESP_ERR_INVALID_ARG;
+    diag_msg_t m = { .type = DIAG_DNS };
+    strlcpy(m.job_id, job_id, sizeof(m.job_id));
+    strlcpy(m.target, hostname, sizeof(m.target));
+    return (xQueueSend(s_queue, &m, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+esp_err_t diagnostics_start_http(const char *job_id, const char *url, uint32_t timeout_ms)
+{
+    if (!s_queue || !job_id || !diagnostics_validate_url(url)) return ESP_ERR_INVALID_ARG;
+    diag_msg_t m = { .type = DIAG_HTTP, .param = timeout_ms };
+    strlcpy(m.job_id, job_id, sizeof(m.job_id));
+    strlcpy(m.target, url, sizeof(m.target));
+    return (xQueueSend(s_queue, &m, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
+}

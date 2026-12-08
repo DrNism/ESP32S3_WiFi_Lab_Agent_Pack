@@ -1,0 +1,64 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define CONFIG_SCHEMA_VERSION 2
+#define CONFIG_SSID_MAX_LEN   32
+#define CONFIG_PASS_MAX_LEN   64
+#define CONFIG_IP_STR_LEN     16
+#define CONFIG_SALT_LEN       16
+#define CONFIG_HASH_LEN       32
+
+#define DEFAULT_ONBOARDING_AP_PASS "WiFiLab1234"
+#define DEFAULT_LAN_IP             "192.168.50.1"
+#define DEFAULT_LAN_MASK           "255.255.255.0"
+#define DEFAULT_DHCP_START         "192.168.50.100"
+#define DEFAULT_DHCP_END           "192.168.50.180"
+#define DEFAULT_AP_MAX_CLIENTS     4
+
+typedef struct {
+    uint32_t schema_version;
+    bool provisioned;
+    uint8_t admin_salt[CONFIG_SALT_LEN];
+    uint8_t admin_hash[CONFIG_HASH_LEN];
+
+    bool upstream_configured;
+    char upstream_ssid[CONFIG_SSID_MAX_LEN + 1];
+    char upstream_pass[CONFIG_PASS_MAX_LEN + 1];
+
+    bool ap_enabled;
+    char ap_ssid[CONFIG_SSID_MAX_LEN + 1];
+    char ap_pass[CONFIG_PASS_MAX_LEN + 1];
+    uint8_t ap_max_clients;
+
+    char lan_ip[CONFIG_IP_STR_LEN];
+    char lan_mask[CONFIG_IP_STR_LEN];
+    char dhcp_start[CONFIG_IP_STR_LEN];
+    char dhcp_end[CONFIG_IP_STR_LEN];
+
+    bool auto_reconnect;
+    bool repeater_enabled;
+} app_config_t;
+
+esp_err_t config_store_init(void);
+esp_err_t config_store_get(app_config_t *out_cfg);
+esp_err_t config_store_save(const app_config_t *cfg);
+esp_err_t config_store_factory_reset(void);
+
+/* Validation helpers (always enforced on device) */
+bool config_validate_ssid(const char *ssid, bool allow_empty);
+bool config_validate_wifi_password(const char *pass, bool allow_empty);
+bool config_validate_ipv4(const char *ip_str, uint32_t *out_host_order);
+bool config_validate_lan_settings(const char *ip, const char *mask,
+                                  const char *dhcp_start, const char *dhcp_end,
+                                  char *err_buf, size_t err_buf_len);
+
+#ifdef __cplusplus
+}
+#endif

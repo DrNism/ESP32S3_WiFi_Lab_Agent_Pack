@@ -1,0 +1,15 @@
+# Build outputs
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# IDE / OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local secrets / test credentials (never commit)
+*.env
+local_secrets.h
+secrets.json
