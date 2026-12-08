@@ -73,6 +73,41 @@ typedef struct {
     uint8_t mac_rules[CONFIG_MAX_MAC_RULES][6];
 } app_config_v3_t;
 
+typedef struct {
+    uint32_t schema_version;
+    bool provisioned;
+    uint8_t admin_salt[CONFIG_SALT_LEN];
+    uint8_t admin_hash[CONFIG_HASH_LEN];
+
+    bool upstream_configured;
+    char upstream_ssid[CONFIG_SSID_MAX_LEN + 1];
+    char upstream_pass[CONFIG_PASS_MAX_LEN + 1];
+
+    bool ap_enabled;
+    char ap_ssid[CONFIG_SSID_MAX_LEN + 1];
+    char ap_pass[CONFIG_PASS_MAX_LEN + 1];
+    uint8_t ap_max_clients;
+
+    char lan_ip[CONFIG_IP_STR_LEN];
+    char lan_mask[CONFIG_IP_STR_LEN];
+    char dhcp_start[CONFIG_IP_STR_LEN];
+    char dhcp_end[CONFIG_IP_STR_LEN];
+
+    bool auto_reconnect;
+    bool repeater_enabled;
+
+    wifi_backup_profile_t backup_profiles[CONFIG_MAX_PROFILES];
+    uint8_t mac_filter_mode;
+    uint8_t mac_rule_count;
+    uint8_t mac_rules[CONFIG_MAX_MAC_RULES][6];
+
+    char custom_dns[CONFIG_IP_STR_LEN];
+    uint8_t wifi_tx_power_dbm;
+    bool wifi_ps_disabled;
+    uint8_t portmap_count;
+    portmap_rule_t portmaps[CONFIG_MAX_PORTMAPS];
+} app_config_v4_t;
+
 static void build_default_config(app_config_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
@@ -97,6 +132,10 @@ static void build_default_config(app_config_t *cfg)
     cfg->wifi_tx_power_dbm = 19;
     cfg->wifi_ps_disabled = true;
     cfg->portmap_count = 0;
+    cfg->adblock_enabled = true;
+    cfg->adblock_hybrid_adguard = true;
+    cfg->adblock_block_count = 0;
+    cfg->adblock_allow_count = 0;
 }
 
 static bool validate_loaded_config(const app_config_t *cfg)
@@ -120,6 +159,9 @@ static bool validate_loaded_config(const app_config_t *cfg)
         return false;
     }
     if (cfg->portmap_count > CONFIG_MAX_PORTMAPS) {
+        return false;
+    }
+    if (cfg->adblock_block_count > CONFIG_MAX_ADBLOCK || cfg->adblock_allow_count > CONFIG_MAX_ALLOWLIST) {
         return false;
     }
     if (cfg->custom_dns[0] != '\0' && !config_validate_ipv4(cfg->custom_dns, NULL)) {
@@ -162,67 +204,76 @@ esp_err_t config_store_init(void)
         size_t len = 0;
         ret = nvs_get_blob(handle, NVS_KEY_BLOB, NULL, &len);
         if (ret == ESP_OK && len == sizeof(app_config_t)) {
-            app_config_t loaded;
-            memset(&loaded, 0, sizeof(loaded));
-            ret = nvs_get_blob(handle, NVS_KEY_BLOB, &loaded, &len);
-            nvs_close(handle);
-            if (ret == ESP_OK && validate_loaded_config(&loaded)) {
-                s_cfg = loaded;
-                ESP_LOGI(TAG, "Loaded config schema v%lu (provisioned=%d, ap_ssid=%s, repeater_enabled=%d)",
-                         (unsigned long)s_cfg.schema_version, s_cfg.provisioned, s_cfg.ap_ssid, s_cfg.repeater_enabled);
+            app_config_t *loaded = calloc(1, sizeof(app_config_t));
+            if (loaded) {
+                ret = nvs_get_blob(handle, NVS_KEY_BLOB, loaded, &len);
+                nvs_close(handle);
+                if (ret == ESP_OK && validate_loaded_config(loaded)) {
+                    s_cfg = *loaded;
+                    ESP_LOGI(TAG, "Loaded config schema v%lu (provisioned=%d, ap_ssid=%s, adblock=%d)",
+                             (unsigned long)s_cfg.schema_version, s_cfg.provisioned, s_cfg.ap_ssid, s_cfg.adblock_enabled);
+                } else {
+                    ESP_LOGW(TAG, "Stored v5 config invalid; using safe defaults");
+                }
+                mbedtls_platform_zeroize(loaded, sizeof(app_config_t));
+                free(loaded);
             } else {
-                ESP_LOGW(TAG, "Stored v3 config invalid; using safe defaults");
+                nvs_close(handle);
             }
-            mbedtls_platform_zeroize(&loaded, sizeof(loaded));
+        } else if (ret == ESP_OK && len == sizeof(app_config_v4_t)) {
+            app_config_v4_t *old4 = calloc(1, sizeof(app_config_v4_t));
+            app_config_t *migrated = calloc(1, sizeof(app_config_t));
+            if (old4 && migrated) {
+                ret = nvs_get_blob(handle, NVS_KEY_BLOB, old4, &len);
+                nvs_close(handle);
+                if (ret == ESP_OK && old4->schema_version == 4) {
+                    memcpy(migrated, old4, sizeof(app_config_v4_t));
+                    migrated->schema_version = CONFIG_SCHEMA_VERSION;
+                    migrated->adblock_enabled = true;
+                    migrated->adblock_hybrid_adguard = true;
+                    migrated->adblock_block_count = 0;
+                    migrated->adblock_allow_count = 0;
+                    if (validate_loaded_config(migrated)) {
+                        s_cfg = *migrated;
+                        s_initialized = true;
+                        config_store_save(&s_cfg);
+                        ESP_LOGI(TAG, "Migrated NVS config schema v4 -> v%d cleanly (ap_ssid=%s)",
+                                 CONFIG_SCHEMA_VERSION, s_cfg.ap_ssid);
+                    }
+                }
+            } else {
+                nvs_close(handle);
+            }
+            if (old4) { mbedtls_platform_zeroize(old4, sizeof(app_config_v4_t)); free(old4); }
+            if (migrated) { mbedtls_platform_zeroize(migrated, sizeof(app_config_t)); free(migrated); }
         } else if (ret == ESP_OK && len == sizeof(app_config_v3_t)) {
-            app_config_v3_t old3;
-            memset(&old3, 0, sizeof(old3));
-            ret = nvs_get_blob(handle, NVS_KEY_BLOB, &old3, &len);
-            nvs_close(handle);
-            if (ret == ESP_OK && old3.schema_version == 3) {
-                app_config_t migrated;
-                memset(&migrated, 0, sizeof(migrated));
-                memcpy(&migrated, &old3, sizeof(app_config_v3_t));
-                migrated.schema_version = CONFIG_SCHEMA_VERSION;
-                migrated.custom_dns[0] = '\0';
-                migrated.wifi_tx_power_dbm = 20;
-                migrated.wifi_ps_disabled = false;
-                migrated.portmap_count = 0;
-                if (validate_loaded_config(&migrated)) {
-                    s_cfg = migrated;
-                    s_initialized = true;
-                    config_store_save(&s_cfg);
-                    ESP_LOGI(TAG, "Migrated NVS config schema v3 -> v%d cleanly (ap_ssid=%s)",
-                             CONFIG_SCHEMA_VERSION, s_cfg.ap_ssid);
+            app_config_v3_t *old3 = calloc(1, sizeof(app_config_v3_t));
+            app_config_t *migrated = calloc(1, sizeof(app_config_t));
+            if (old3 && migrated) {
+                ret = nvs_get_blob(handle, NVS_KEY_BLOB, old3, &len);
+                nvs_close(handle);
+                if (ret == ESP_OK && old3->schema_version == 3) {
+                    memcpy(migrated, old3, sizeof(app_config_v3_t));
+                    migrated->schema_version = CONFIG_SCHEMA_VERSION;
+                    migrated->custom_dns[0] = '\0';
+                    migrated->wifi_tx_power_dbm = 19;
+                    migrated->wifi_ps_disabled = true;
+                    migrated->portmap_count = 0;
+                    migrated->adblock_enabled = true;
+                    migrated->adblock_hybrid_adguard = true;
+                    if (validate_loaded_config(migrated)) {
+                        s_cfg = *migrated;
+                        s_initialized = true;
+                        config_store_save(&s_cfg);
+                        ESP_LOGI(TAG, "Migrated NVS config schema v3 -> v%d cleanly (ap_ssid=%s)",
+                                 CONFIG_SCHEMA_VERSION, s_cfg.ap_ssid);
+                    }
                 }
-                mbedtls_platform_zeroize(&migrated, sizeof(migrated));
+            } else {
+                nvs_close(handle);
             }
-            mbedtls_platform_zeroize(&old3, sizeof(old3));
-        } else if (ret == ESP_OK && len == sizeof(app_config_v2_t)) {
-            app_config_v2_t old;
-            memset(&old, 0, sizeof(old));
-            ret = nvs_get_blob(handle, NVS_KEY_BLOB, &old, &len);
-            nvs_close(handle);
-            if (ret == ESP_OK && (old.schema_version == 1 || old.schema_version == 2)) {
-                app_config_t migrated;
-                memset(&migrated, 0, sizeof(migrated));
-                memcpy(&migrated, &old, sizeof(app_config_v2_t));
-                if (old.schema_version == 1) {
-                    migrated.repeater_enabled = true;
-                }
-                migrated.schema_version = CONFIG_SCHEMA_VERSION;
-                migrated.mac_filter_mode = MAC_FILTER_DISABLED;
-                migrated.mac_rule_count = 0;
-                if (validate_loaded_config(&migrated)) {
-                    s_cfg = migrated;
-                    s_initialized = true;
-                    config_store_save(&s_cfg);
-                    ESP_LOGI(TAG, "Migrated NVS config schema v%lu -> v%d cleanly (ap_ssid=%s)",
-                             (unsigned long)old.schema_version, CONFIG_SCHEMA_VERSION, s_cfg.ap_ssid);
-                }
-                mbedtls_platform_zeroize(&migrated, sizeof(migrated));
-            }
-            mbedtls_platform_zeroize(&old, sizeof(old));
+            if (old3) { mbedtls_platform_zeroize(old3, sizeof(app_config_v3_t)); free(old3); }
+            if (migrated) { mbedtls_platform_zeroize(migrated, sizeof(app_config_t)); free(migrated); }
         } else {
             nvs_close(handle);
             ESP_LOGW(TAG, "Stored config schema mismatch (ret=%s, len=%u); using safe defaults",

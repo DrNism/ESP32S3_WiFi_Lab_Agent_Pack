@@ -6,6 +6,7 @@
 #include "wifi_manager.h"
 #include "auth_manager.h"
 #include "diagnostics.h"
+#include "dns_adblock.h"
 #include "web_server.h"
 
 static const char *TAG = "app_main";
@@ -18,6 +19,7 @@ void app_main(void)
     ESP_ERROR_CHECK(app_core_init());
     ESP_ERROR_CHECK(auth_manager_init());
     ESP_ERROR_CHECK(wifi_manager_init());
+    ESP_ERROR_CHECK(dns_adblock_init());
     ESP_ERROR_CHECK(diagnostics_init());
     ESP_ERROR_CHECK(web_server_start());
 

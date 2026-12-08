@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define CONFIG_SCHEMA_VERSION 4
+#define CONFIG_SCHEMA_VERSION 5
 #define CONFIG_SSID_MAX_LEN   32
 #define CONFIG_PASS_MAX_LEN   64
 #define CONFIG_IP_STR_LEN     16
@@ -17,6 +17,9 @@ extern "C" {
 #define CONFIG_MAX_PROFILES   3
 #define CONFIG_MAX_MAC_RULES  8
 #define CONFIG_MAX_PORTMAPS   8
+#define CONFIG_MAX_ADBLOCK    16
+#define CONFIG_MAX_ALLOWLIST  12
+#define CONFIG_DOMAIN_MAX_LEN 48
 
 typedef struct {
     uint8_t proto; /* 6 = TCP, 17 = UDP */
@@ -80,6 +83,14 @@ typedef struct {
     bool wifi_ps_disabled;              /* true = WIFI_PS_NONE (low latency) */
     uint8_t portmap_count;
     portmap_rule_t portmaps[CONFIG_MAX_PORTMAPS];
+
+    /* v5 Hybrid DNS AdBlocker */
+    bool adblock_enabled;
+    bool adblock_hybrid_adguard;
+    uint8_t adblock_block_count;
+    char adblock_blocklist[CONFIG_MAX_ADBLOCK][CONFIG_DOMAIN_MAX_LEN];
+    uint8_t adblock_allow_count;
+    char adblock_allowlist[CONFIG_MAX_ALLOWLIST][CONFIG_DOMAIN_MAX_LEN];
 } app_config_t;
 
 esp_err_t config_store_init(void);

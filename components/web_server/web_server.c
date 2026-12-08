@@ -4,6 +4,7 @@
 #include "wifi_manager.h"
 #include "auth_manager.h"
 #include "diagnostics.h"
+#include "dns_adblock.h"
 #include "system_monitor.h"
 
 #include <stdio.h>
@@ -1209,6 +1210,101 @@ static esp_err_t handle_sys_restore(httpd_req_t *req)
     return send_json_str(req, "200 OK", "{\"ok\":true}");
 }
 
+static esp_err_t handle_adblock_status(httpd_req_t *req)
+{
+    if (!require_auth(req, false)) return ESP_OK;
+    adblock_stats_t st;
+    dns_adblock_get_stats(&st);
+    app_config_t cfg;
+    config_store_get(&cfg);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "running", st.running);
+    cJSON_AddBoolToObject(root, "enabled", st.enabled);
+    cJSON_AddBoolToObject(root, "hybrid_adguard", st.hybrid_adguard);
+    cJSON_AddStringToObject(root, "upstream_dns", st.upstream_dns);
+    cJSON_AddNumberToObject(root, "total_queries", st.total_queries);
+    cJSON_AddNumberToObject(root, "blocked_queries", st.blocked_queries);
+    cJSON_AddNumberToObject(root, "cache_hits", st.cache_hits);
+    cJSON_AddNumberToObject(root, "builtin_rules", st.builtin_rules);
+
+    cJSON *bl = cJSON_AddArrayToObject(root, "blocklist");
+    for (uint8_t i = 0; i < cfg.adblock_block_count && i < CONFIG_MAX_ADBLOCK; i++) {
+        cJSON_AddItemToArray(bl, cJSON_CreateString(cfg.adblock_blocklist[i]));
+    }
+    cJSON *al = cJSON_AddArrayToObject(root, "allowlist");
+    for (uint8_t i = 0; i < cfg.adblock_allow_count && i < CONFIG_MAX_ALLOWLIST; i++) {
+        cJSON_AddItemToArray(al, cJSON_CreateString(cfg.adblock_allowlist[i]));
+    }
+    cJSON *rec = cJSON_AddArrayToObject(root, "recent_blocked");
+    for (size_t i = 0; i < st.recent_count; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "domain", st.recent[i].domain);
+        cJSON_AddNumberToObject(it, "uptime_s", st.recent[i].uptime_s);
+        cJSON_AddItemToArray(rec, it);
+    }
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    return send_json_obj(req, "200 OK", root);
+}
+
+static esp_err_t handle_adblock_config(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    char err[96] = {0};
+    cJSON *body = read_json_body(req, err, sizeof(err));
+    if (!body) return send_err(req, "400 Bad Request", err);
+
+    app_config_t cfg;
+    config_store_get(&cfg);
+
+    cJSON *v;
+    if ((v = cJSON_GetObjectItem(body, "enabled")) && cJSON_IsBool(v)) {
+        cfg.adblock_enabled = cJSON_IsTrue(v);
+    }
+    if ((v = cJSON_GetObjectItem(body, "hybrid_adguard")) && cJSON_IsBool(v)) {
+        cfg.adblock_hybrid_adguard = cJSON_IsTrue(v);
+    }
+    if ((v = cJSON_GetObjectItem(body, "blocklist")) && cJSON_IsArray(v)) {
+        cfg.adblock_block_count = 0;
+        cJSON *it = NULL;
+        cJSON_ArrayForEach(it, v) {
+            if (cfg.adblock_block_count >= CONFIG_MAX_ADBLOCK) break;
+            if (cJSON_IsString(it) && diagnostics_validate_host(it->valuestring) &&
+                strlen(it->valuestring) < CONFIG_DOMAIN_MAX_LEN) {
+                strlcpy(cfg.adblock_blocklist[cfg.adblock_block_count++], it->valuestring, CONFIG_DOMAIN_MAX_LEN);
+            }
+        }
+    }
+    if ((v = cJSON_GetObjectItem(body, "allowlist")) && cJSON_IsArray(v)) {
+        cfg.adblock_allow_count = 0;
+        cJSON *it = NULL;
+        cJSON_ArrayForEach(it, v) {
+            if (cfg.adblock_allow_count >= CONFIG_MAX_ALLOWLIST) break;
+            if (cJSON_IsString(it) && diagnostics_validate_host(it->valuestring) &&
+                strlen(it->valuestring) < CONFIG_DOMAIN_MAX_LEN) {
+                strlcpy(cfg.adblock_allowlist[cfg.adblock_allow_count++], it->valuestring, CONFIG_DOMAIN_MAX_LEN);
+            }
+        }
+    }
+    cJSON_Delete(body);
+
+    esp_err_t ret = config_store_save(&cfg);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    if (ret != ESP_OK) return send_err(req, "500 Internal Server Error", "Loi luu cau hinh AdBlock");
+
+    dns_adblock_reload_config();
+    wifi_manager_apply_pro_settings();
+    system_monitor_log("info", "Hybrid AdBlock config updated");
+    return send_json_str(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t handle_adblock_reset(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    dns_adblock_reset_stats();
+    return send_json_str(req, "200 OK", "{\"ok\":true}");
+}
+
 static esp_err_t handle_sys_info(httpd_req_t *req)
 {
     if (!require_auth(req, false)) return ESP_OK;
@@ -1412,9 +1508,9 @@ esp_err_t web_server_start(void)
     for (int i = 0; i < MAX_WS_CLIENTS; i++) s_ws_fds[i] = -1;
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 44;
+    cfg.max_uri_handlers = 48;
     cfg.max_open_sockets = 12;
-    cfg.stack_size = 8192;
+    cfg.stack_size = 10240;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.lru_purge_enable = true;
 
@@ -1463,6 +1559,10 @@ esp_err_t web_server_start(void)
         { .uri = "/api/v1/diagnostics/dns",   .method = HTTP_POST, .handler = handle_diag_dns },
         { .uri = "/api/v1/diagnostics/http",  .method = HTTP_POST, .handler = handle_diag_http },
         { .uri = "/api/v1/diagnostics/speedtest", .method = HTTP_POST, .handler = handle_diag_speedtest },
+
+        { .uri = "/api/v1/adblock/status",    .method = HTTP_GET,  .handler = handle_adblock_status },
+        { .uri = "/api/v1/adblock/config",    .method = HTTP_PUT,  .handler = handle_adblock_config },
+        { .uri = "/api/v1/adblock/reset-stats", .method = HTTP_POST, .handler = handle_adblock_reset },
 
         { .uri = "/api/v1/system/info",       .method = HTTP_GET,  .handler = handle_sys_info },
         { .uri = "/api/v1/system/logs",       .method = HTTP_GET,  .handler = handle_sys_logs },

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>ESP32-S3 WiFi Lab — Quản trị</title>
-<link rel="stylesheet" href="/app.css?v=5">
+<link rel="stylesheet" href="/app.css?v=6">
 </head>
 <body>
 <div id="boot-loading" class="auth-wrap"><div class="auth-card"><h2>ESP32-S3 WiFi Lab</h2><p id="boot-msg" class="muted">Đang tải giao diện quản trị...</p></div></div>
@@ -54,6 +54,7 @@
       <button class="nav-item active" data-page="dashboard">Tổng quan</button>
       <button class="nav-item" data-page="repeater">Cấu hình Repeater</button>
       <button class="nav-item" data-page="clients">Thiết bị kết nối</button>
+      <button class="nav-item" data-page="adblock">Lọc quảng cáo</button>
       <button class="nav-item" data-page="analyzer">Phân tích Wi-Fi</button>
       <button class="nav-item" data-page="diagnostics">Chẩn đoán mạng</button>
       <button class="nav-item" data-page="system">Hệ thống</button>
@@ -320,6 +321,75 @@
       </div>
     </section>
 
+    <!-- PAGE: ADBLOCK (HYBRID MINI PI-HOLE) -->
+    <section id="page-adblock" class="page">
+      <div class="grid cards">
+        <div class="card">
+          <div class="card-label">Trạng thái lọc quảng cáo</div>
+          <div class="card-val" id="ab-state">--</div>
+          <div class="card-meta" id="ab-upstream">Upstream DNS: --</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Tổng truy vấn DNS</div>
+          <div class="card-val" id="ab-total">0</div>
+          <div class="card-meta" id="ab-rules">Luật tích hợp: --</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Quảng cáo đã chặn</div>
+          <div class="card-val" id="ab-blocked">0 (0%)</div>
+          <div class="card-meta">Trả về 0.0.0.0 / NXDOMAIN (&lt;1 ms)</div>
+        </div>
+        <div class="card">
+          <div class="card-label">DNS Cache Hit (PSRAM)</div>
+          <div class="card-val" id="ab-cache">0</div>
+          <div class="card-meta">Tăng tốc truy cập tên miền lặp lại</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Cấu hình Lọc Quảng Cáo Hybrid (Mini Pi-hole)</h3>
+        <div class="grid form-grid">
+          <div class="check-wrap"><label><input id="ab-enable" type="checkbox" checked> Bật Local DNS AdBlocker (cấp 192.168.50.1 làm DNS qua DHCP)</label></div>
+          <div class="check-wrap"><label><input id="ab-hybrid" type="checkbox" checked> Chế độ Hybrid: Chuyển tiếp truy vấn sạch ra AdGuard DNS (94.140.14.14)</label></div>
+        </div>
+        <div class="grid form-grid" style="margin-top:12px">
+          <div>
+            <label for="ab-add-bl">Chặn thêm tên miền (Blocklist, tối đa 16)</label>
+            <div class="btn-row" style="margin-top:0">
+              <input id="ab-add-bl" type="text" placeholder="vd: ads.example.com" style="flex:1">
+              <button type="button" id="btn-ab-add-bl" class="btn ghost">Thêm</button>
+            </div>
+            <div id="ab-bl-list" style="margin-top:8px"></div>
+          </div>
+          <div>
+            <label for="ab-add-al">Ngoại lệ bỏ chặn (Whitelist, tối đa 12)</label>
+            <div class="btn-row" style="margin-top:0">
+              <input id="ab-add-al" type="text" placeholder="vd: analytics.my-site.com" style="flex:1">
+              <button type="button" id="btn-ab-add-al" class="btn ghost">Thêm</button>
+            </div>
+            <div id="ab-al-list" style="margin-top:8px"></div>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btn-ab-save" class="btn primary">Lưu &amp; Áp dụng AdBlock</button>
+          <button type="button" id="btn-ab-reset" class="btn ghost">Xóa thống kê</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h3>Tên miền vừa bị chặn gần nhất</h3>
+          <button type="button" id="btn-ab-refresh" class="btn ghost">Cập nhật</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Tên miền bị chặn</th><th>Mốc uptime</th></tr></thead>
+            <tbody id="ab-rec-body"><tr><td colspan="2" class="muted">Chưa có tên miền nào bị chặn.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- PAGE: WI-FI ANALYZER -->
     <section id="page-analyzer" class="page">
       <div class="notice info">
@@ -469,12 +539,13 @@
     <button class="mnav-item active" data-page="dashboard">Tổng quan</button>
     <button class="mnav-item" data-page="repeater">Repeater</button>
     <button class="mnav-item" data-page="clients">Clients</button>
+    <button class="mnav-item" data-page="adblock">AdBlock</button>
     <button class="mnav-item" data-page="analyzer">Wi-Fi</button>
     <button class="mnav-item" data-page="diagnostics">Chẩn đoán</button>
     <button class="mnav-item" data-page="system">Hệ thống</button>
   </nav>
 </div>
 
-<script src="/app.js?v=5"></script>
+<script src="/app.js?v=6"></script>
 </body>
 </html>

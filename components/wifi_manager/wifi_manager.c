@@ -1,6 +1,7 @@
 #include "wifi_manager.h"
 #include "app_core.h"
 #include "system_monitor.h"
+#include "dns_adblock.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -444,19 +445,32 @@ static void enable_nat_for_upstream(void)
         }
     }
 
-    /* Use custom DNS override if configured; otherwise upstream STA DHCP DNS (fallback 8.8.8.8) */
+    /* Determine upstream DNS for forwarding / direct offer */
     esp_netif_dns_info_t sta_dns;
     memset(&sta_dns, 0, sizeof(sta_dns));
-    esp_ip4_addr_t dns_to_offer = { .addr = 0 };
+    esp_ip4_addr_t upstream_dns = { .addr = 0 };
     if (cfg.custom_dns[0] != '\0' && config_validate_ipv4(cfg.custom_dns, NULL)) {
-        dns_to_offer.addr = ipaddr_addr(cfg.custom_dns);
-        system_monitor_log("info", "Using custom DNS override for AP clients: %s", cfg.custom_dns);
+        upstream_dns.addr = ipaddr_addr(cfg.custom_dns);
+    } else if (cfg.adblock_enabled && cfg.adblock_hybrid_adguard) {
+        upstream_dns.addr = ipaddr_addr("94.140.14.14"); /* Hybrid AdGuard DNS */
     } else if (esp_netif_get_dns_info(s_sta_netif, ESP_NETIF_DNS_MAIN, &sta_dns) == ESP_OK &&
                sta_dns.ip.u_addr.ip4.addr != 0) {
-        dns_to_offer = sta_dns.ip.u_addr.ip4;
+        upstream_dns = sta_dns.ip.u_addr.ip4;
     } else {
-        dns_to_offer.addr = ipaddr_addr("8.8.8.8");
-        system_monitor_log("warn", "Upstream DHCP gave no DNS; using fallback 8.8.8.8 for AP clients");
+        upstream_dns.addr = ipaddr_addr("8.8.8.8");
+    }
+
+    char up_dns_str[16];
+    esp_ip4addr_ntoa(&upstream_dns, up_dns_str, sizeof(up_dns_str));
+    dns_adblock_set_upstream_dns(up_dns_str);
+
+    /* If Hybrid AdBlock proxy is enabled & running on UDP:53, point AP DHCP DNS to ESP32 LAN IP */
+    esp_ip4_addr_t dns_to_offer = upstream_dns;
+    if (cfg.adblock_enabled && dns_adblock_is_running()) {
+        dns_to_offer.addr = ipaddr_addr(use_ip);
+        system_monitor_log("info", "AP DHCP DNS -> %s (Local Hybrid AdBlock -> %s)", use_ip, up_dns_str);
+    } else {
+        system_monitor_log("info", "AP DHCP DNS -> %s (direct upstream)", up_dns_str);
     }
 
     configure_ap_netif_ip_and_dhcp(use_ip, use_mask, use_start, use_end, &dns_to_offer);
@@ -1063,37 +1077,39 @@ esp_err_t wifi_manager_init(void)
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_ip_event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, &wifi_ip_event_handler, NULL));
 
-    app_config_t cfg;
-    config_store_get(&cfg);
+    app_config_t *cfg = calloc(1, sizeof(app_config_t));
+    if (!cfg) return ESP_ERR_NO_MEM;
+    config_store_get(cfg);
 
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
-    ESP_ERROR_CHECK(apply_ap_wifi_config(&cfg));
-    ESP_ERROR_CHECK(configure_ap_netif_ip_and_dhcp(cfg.lan_ip, cfg.lan_mask, cfg.dhcp_start, cfg.dhcp_end, NULL));
+    ESP_ERROR_CHECK(apply_ap_wifi_config(cfg));
+    ESP_ERROR_CHECK(configure_ap_netif_ip_and_dhcp(cfg->lan_ip, cfg->lan_mask, cfg->dhcp_start, cfg->dhcp_end, NULL));
     ESP_ERROR_CHECK(esp_wifi_start());
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    s_status.wifi_tx_power_dbm = cfg.wifi_tx_power_dbm;
-    s_status.wifi_ps_disabled = cfg.wifi_ps_disabled;
+    s_status.wifi_tx_power_dbm = cfg->wifi_tx_power_dbm;
+    s_status.wifi_ps_disabled = cfg->wifi_ps_disabled;
     xSemaphoreGive(s_mutex);
 
-    xTaskCreate(wifi_mgr_task, "wifi_mgr_task", 6144, NULL, 5, NULL);
+    xTaskCreate(wifi_mgr_task, "wifi_mgr_task", 8192, NULL, 5, NULL);
 
-    if (!cfg.provisioned) {
+    if (!cfg->provisioned) {
         app_core_set_state(APP_STATE_UNPROVISIONED, "First boot — awaiting web setup");
     } else {
         app_core_set_state(APP_STATE_AP_MANAGEMENT_READY, "Management SoftAP ready");
     }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    s_status.repeater_enabled = cfg.repeater_enabled;
+    s_status.repeater_enabled = cfg->repeater_enabled;
     xSemaphoreGive(s_mutex);
 
-    if (cfg.repeater_enabled && cfg.upstream_configured) {
-        apply_sta_wifi_config_and_connect(&cfg);
+    if (cfg->repeater_enabled && cfg->upstream_configured) {
+        apply_sta_wifi_config_and_connect(cfg);
     }
 
-    system_monitor_log("info", "Wi-Fi APSTA started: SoftAP='%s' IP=%s", cfg.ap_ssid, cfg.lan_ip);
-    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    system_monitor_log("info", "Wi-Fi APSTA started: SoftAP='%s' IP=%s", cfg->ap_ssid, cfg->lan_ip);
+    mbedtls_platform_zeroize(cfg, sizeof(app_config_t));
+    free(cfg);
     return ESP_OK;
 }
 

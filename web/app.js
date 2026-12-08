@@ -7,6 +7,8 @@ let statusTimer = null;
 let repeaterEnabled = true;
 let aclMacs = [];
 let portmaps = [];
+let abBlocklist = [];
+let abAllowlist = [];
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -395,10 +397,11 @@ function switchPage(page) {
   currentPage = page;
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
   document.querySelectorAll('.nav-item,.mnav-item').forEach(b => b.classList.toggle('active', b.getAttribute('data-page') === page));
-  const titles = {dashboard:'Tổng quan',repeater:'Cấu hình Repeater',clients:'Thiết bị kết nối',analyzer:'Phân tích Wi-Fi',diagnostics:'Chẩn đoán mạng',system:'Hệ thống'};
+  const titles = {dashboard:'Tổng quan',repeater:'Cấu hình Repeater',clients:'Thiết bị kết nối',adblock:'Lọc quảng cáo (AdBlock)',analyzer:'Phân tích Wi-Fi',diagnostics:'Chẩn đoán mạng',system:'Hệ thống'};
   $('page-title').textContent = titles[page] || page;
   if (page === 'repeater') { loadRepeaterConfig(); loadProfiles(); loadProSettings(); }
   if (page === 'clients') { loadClients(); loadAcl(); }
+  if (page === 'adblock') { loadAdblock(); }
   if (page === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
   if (page === 'system') { loadSystemInfo(); loadLogs(); }
 }
@@ -407,6 +410,7 @@ function refreshAll() {
   refreshStatus();
   if (currentPage === 'repeater') { loadRepeaterConfig(); loadProfiles(); loadProSettings(); }
   if (currentPage === 'clients') { loadClients(); loadAcl(); }
+  if (currentPage === 'adblock') { loadAdblock(); }
   if (currentPage === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
   if (currentPage === 'system') { loadSystemInfo(); loadLogs(); }
 }
@@ -696,6 +700,78 @@ $('btn-cfg-restore').onclick = async () => {
     toast('Đã khôi phục cấu hình thành công');
     refreshAll();
   } catch (e) { toast('Lỗi khôi phục: ' + e.message); }
+};
+
+function renderAbLists() {
+  const render = (elId, arr, cls) => {
+    const el = $(elId);
+    if (!el) return;
+    el.innerHTML = arr.length ? arr.map((d, i) =>
+      '<span class="pill" style="display:inline-flex;align-items:center;gap:6px;margin:3px">' + esc(d) +
+      ' <button type="button" class="btn ghost ' + cls + '" data-idx="' + i + '" style="min-height:22px;padding:1px 6px">x</button></span>'
+    ).join('') : '<div class="muted small">Trống</div>';
+  };
+  render('ab-bl-list', abBlocklist, 'rm-ab-bl');
+  render('ab-al-list', abAllowlist, 'rm-ab-al');
+  document.querySelectorAll('.rm-ab-bl').forEach(b => { b.onclick = () => { abBlocklist.splice(Number(b.getAttribute('data-idx')), 1); renderAbLists(); }; });
+  document.querySelectorAll('.rm-ab-al').forEach(b => { b.onclick = () => { abAllowlist.splice(Number(b.getAttribute('data-idx')), 1); renderAbLists(); }; });
+}
+
+async function loadAdblock() {
+  try {
+    const d = await api('/adblock/status');
+    $('ab-state').textContent = d.enabled ? (d.hybrid_adguard ? 'Đang bật (Hybrid)' : 'Đang bật (Local)') : 'Đang tắt';
+    $('ab-upstream').textContent = 'Upstream DNS: ' + (d.upstream_dns || '--');
+    const tot = Number(d.total_queries || 0), blk = Number(d.blocked_queries || 0);
+    const pct = tot > 0 ? Math.round((blk / tot) * 100) : 0;
+    $('ab-total').textContent = String(tot);
+    $('ab-blocked').textContent = blk + ' (' + pct + '%)';
+    $('ab-cache').textContent = String(d.cache_hits || 0);
+    $('ab-rules').textContent = 'Luật tích hợp: ' + (d.builtin_rules || 0) + ' tên miền (+ AdGuard)';
+    $('ab-enable').checked = !!d.enabled;
+    $('ab-hybrid').checked = !!d.hybrid_adguard;
+    abBlocklist = Array.isArray(d.blocklist) ? d.blocklist.slice() : [];
+    abAllowlist = Array.isArray(d.allowlist) ? d.allowlist.slice() : [];
+    renderAbLists();
+    const rec = d.recent_blocked || [];
+    $('ab-rec-body').innerHTML = rec.length ? rec.map(r =>
+      '<tr><td>' + esc(r.domain) + '</td><td>' + fmtDur(r.uptime_s) + '</td></tr>'
+    ).join('') : '<tr><td colspan="2" class="muted">Chưa có tên miền nào bị chặn.</td></tr>';
+  } catch (_) {}
+}
+
+$('btn-ab-refresh').onclick = loadAdblock;
+$('btn-ab-add-bl').onclick = () => {
+  const v = $('ab-add-bl').value.trim().toLowerCase();
+  if (!v || v.length > 47 || !/^[a-z0-9.-]+$/.test(v)) { toast('Tên miền không hợp lệ'); return; }
+  if (abBlocklist.length >= 16) { toast('Tối đa 16 tên miền chặn thêm'); return; }
+  if (abBlocklist.indexOf(v) === -1) abBlocklist.push(v);
+  $('ab-add-bl').value = '';
+  renderAbLists();
+};
+$('btn-ab-add-al').onclick = () => {
+  const v = $('ab-add-al').value.trim().toLowerCase();
+  if (!v || v.length > 47 || !/^[a-z0-9.-]+$/.test(v)) { toast('Tên miền không hợp lệ'); return; }
+  if (abAllowlist.length >= 12) { toast('Tối đa 12 tên miền ngoại lệ'); return; }
+  if (abAllowlist.indexOf(v) === -1) abAllowlist.push(v);
+  $('ab-add-al').value = '';
+  renderAbLists();
+};
+$('btn-ab-save').onclick = async () => {
+  try {
+    await api('/adblock/config', {method: 'PUT', body: JSON.stringify({
+      enabled: $('ab-enable').checked,
+      hybrid_adguard: $('ab-hybrid').checked,
+      blocklist: abBlocklist,
+      allowlist: abAllowlist
+    })});
+    toast('Đã lưu & áp dụng Lọc quảng cáo (ngắt/nối lại Wi-Fi điện thoại nếu đổi bật/tắt)');
+    setTimeout(loadAdblock, 800);
+  } catch (e) { toast('Lỗi: ' + e.message); }
+};
+$('btn-ab-reset').onclick = async () => {
+  try { await api('/adblock/reset-stats', {method: 'POST', body: '{}'}); toast('Đã xóa thống kê AdBlock'); loadAdblock(); }
+  catch (e) { toast('Lỗi: ' + e.message); }
 };
 
 $('form-chg-pass').onsubmit = async (e) => {
