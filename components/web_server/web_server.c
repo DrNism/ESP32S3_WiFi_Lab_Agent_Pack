@@ -1227,6 +1227,7 @@ static esp_err_t handle_adblock_status(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "blocked_queries", st.blocked_queries);
     cJSON_AddNumberToObject(root, "cache_hits", st.cache_hits);
     cJSON_AddNumberToObject(root, "builtin_rules", st.builtin_rules);
+    cJSON_AddNumberToObject(root, "synced_rules", st.synced_rules);
 
     cJSON *bl = cJSON_AddArrayToObject(root, "blocklist");
     for (uint8_t i = 0; i < cfg.adblock_block_count && i < CONFIG_MAX_ADBLOCK; i++) {
@@ -1302,6 +1303,107 @@ static esp_err_t handle_adblock_reset(httpd_req_t *req)
 {
     if (!require_auth(req, true)) return ESP_OK;
     dns_adblock_reset_stats();
+    return send_json_str(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t handle_adblock_sync(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    char err[96] = {0};
+    cJSON *body = read_json_body(req, err, sizeof(err));
+    if (!body) return send_err(req, "400 Bad Request", err);
+    cJSON *url_j = cJSON_GetObjectItem(body, "url");
+    const char *url = (cJSON_IsString(url_j) && url_j->valuestring[0])
+        ? url_j->valuestring
+        : "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt";
+    if (!diagnostics_validate_url(url)) {
+        cJSON_Delete(body);
+        return send_err(req, "400 Bad Request", "URL danh sach AdBlock khong hop le");
+    }
+    char job_id[JOB_ID_MAX_LEN];
+    if (app_job_create("sync", job_id, sizeof(job_id)) != ESP_OK) {
+        cJSON_Delete(body);
+        return send_err(req, "503 Service Unavailable", "Hang doi tac vu day");
+    }
+    esp_err_t ret = dns_adblock_start_sync(job_id, url);
+    cJSON_Delete(body);
+    if (ret != ESP_OK) {
+        app_job_update(job_id, JOB_STATE_FAILED, 100, "Dang co tac vu dong bo khac dang chay", NULL);
+        return send_err(req, "409 Conflict", "Dang dong bo danh sach khac");
+    }
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddStringToObject(res, "job_id", job_id);
+    cJSON_AddStringToObject(res, "state", "queued");
+    return send_json_obj(req, "202 Accepted", res);
+}
+
+static esp_err_t handle_clients_history(httpd_req_t *req)
+{
+    if (!require_auth(req, false)) return ESP_OK;
+    wifi_client_history_t hist[WIFI_MGR_MAX_HISTORY];
+    size_t n = wifi_manager_get_client_history(hist, WIFI_MGR_MAX_HISTORY);
+    cJSON *root = cJSON_CreateObject();
+    cJSON *arr = cJSON_AddArrayToObject(root, "history");
+    for (size_t i = 0; i < n; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "mac", hist[i].mac);
+        cJSON_AddNumberToObject(it, "first_seen_s", hist[i].first_seen_s);
+        cJSON_AddNumberToObject(it, "last_seen_s", hist[i].last_seen_s);
+        cJSON_AddNumberToObject(it, "join_count", hist[i].join_count);
+        cJSON_AddBoolToObject(it, "is_new_alert", hist[i].is_new_alert);
+        cJSON_AddItemToArray(arr, it);
+    }
+    return send_json_obj(req, "200 OK", root);
+}
+
+static esp_err_t handle_clients_ack_alerts(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    wifi_manager_ack_client_alerts();
+    return send_json_str(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t handle_sys_schedule_get(httpd_req_t *req)
+{
+    if (!require_auth(req, false)) return ESP_OK;
+    app_config_t *cfg = calloc(1, sizeof(app_config_t));
+    if (!cfg) return send_err(req, "500 Internal Server Error", "Out of memory");
+    config_store_get(cfg);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "sched_enabled", cfg->sched_enabled);
+    cJSON_AddNumberToObject(root, "sched_off_hour", cfg->sched_off_hour);
+    cJSON_AddNumberToObject(root, "sched_on_hour", cfg->sched_on_hour);
+    cJSON_AddBoolToObject(root, "auto_reboot_enabled", cfg->auto_reboot_enabled);
+    cJSON_AddNumberToObject(root, "auto_reboot_hour", cfg->auto_reboot_hour);
+    mbedtls_platform_zeroize(cfg, sizeof(app_config_t));
+    free(cfg);
+    return send_json_obj(req, "200 OK", root);
+}
+
+static esp_err_t handle_sys_schedule_put(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    char err[96] = {0};
+    cJSON *body = read_json_body(req, err, sizeof(err));
+    if (!body) return send_err(req, "400 Bad Request", err);
+
+    app_config_t *cfg = calloc(1, sizeof(app_config_t));
+    if (!cfg) { cJSON_Delete(body); return send_err(req, "500 Internal Server Error", "Out of memory"); }
+    config_store_get(cfg);
+
+    cJSON *v;
+    if ((v = cJSON_GetObjectItem(body, "sched_enabled")) && cJSON_IsBool(v)) cfg->sched_enabled = cJSON_IsTrue(v);
+    if ((v = cJSON_GetObjectItem(body, "sched_off_hour")) && cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint <= 23) cfg->sched_off_hour = (uint8_t)v->valueint;
+    if ((v = cJSON_GetObjectItem(body, "sched_on_hour")) && cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint <= 23) cfg->sched_on_hour = (uint8_t)v->valueint;
+    if ((v = cJSON_GetObjectItem(body, "auto_reboot_enabled")) && cJSON_IsBool(v)) cfg->auto_reboot_enabled = cJSON_IsTrue(v);
+    if ((v = cJSON_GetObjectItem(body, "auto_reboot_hour")) && cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint <= 23) cfg->auto_reboot_hour = (uint8_t)v->valueint;
+    cJSON_Delete(body);
+
+    esp_err_t ret = config_store_save(cfg);
+    mbedtls_platform_zeroize(cfg, sizeof(app_config_t));
+    free(cfg);
+    if (ret != ESP_OK) return send_err(req, "500 Internal Server Error", "Loi luu lich trinh vao NVS");
+    system_monitor_log("info", "NTP schedule settings updated");
     return send_json_str(req, "200 OK", "{\"ok\":true}");
 }
 
@@ -1508,7 +1610,7 @@ esp_err_t web_server_start(void)
     for (int i = 0; i < MAX_WS_CLIENTS; i++) s_ws_fds[i] = -1;
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 48;
+    cfg.max_uri_handlers = 54;
     cfg.max_open_sockets = 12;
     cfg.stack_size = 10240;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
@@ -1554,6 +1656,8 @@ esp_err_t web_server_start(void)
         { .uri = "/api/v1/clients",           .method = HTTP_GET,  .handler = handle_clients },
         { .uri = "/api/v1/clients/acl",       .method = HTTP_GET,  .handler = handle_clients_acl_get },
         { .uri = "/api/v1/clients/acl",       .method = HTTP_PUT,  .handler = handle_clients_acl_put },
+        { .uri = "/api/v1/clients/history",   .method = HTTP_GET,  .handler = handle_clients_history },
+        { .uri = "/api/v1/clients/ack-alerts", .method = HTTP_POST, .handler = handle_clients_ack_alerts },
 
         { .uri = "/api/v1/diagnostics/ping",  .method = HTTP_POST, .handler = handle_diag_ping },
         { .uri = "/api/v1/diagnostics/dns",   .method = HTTP_POST, .handler = handle_diag_dns },
@@ -1563,8 +1667,11 @@ esp_err_t web_server_start(void)
         { .uri = "/api/v1/adblock/status",    .method = HTTP_GET,  .handler = handle_adblock_status },
         { .uri = "/api/v1/adblock/config",    .method = HTTP_PUT,  .handler = handle_adblock_config },
         { .uri = "/api/v1/adblock/reset-stats", .method = HTTP_POST, .handler = handle_adblock_reset },
+        { .uri = "/api/v1/adblock/sync",      .method = HTTP_POST, .handler = handle_adblock_sync },
 
         { .uri = "/api/v1/system/info",       .method = HTTP_GET,  .handler = handle_sys_info },
+        { .uri = "/api/v1/system/schedule",   .method = HTTP_GET,  .handler = handle_sys_schedule_get },
+        { .uri = "/api/v1/system/schedule",   .method = HTTP_PUT,  .handler = handle_sys_schedule_put },
         { .uri = "/api/v1/system/logs",       .method = HTTP_GET,  .handler = handle_sys_logs },
         { .uri = "/api/v1/system/ota",        .method = HTTP_POST, .handler = handle_sys_ota },
         { .uri = "/api/v1/system/backup",     .method = HTTP_GET,  .handler = handle_sys_backup },

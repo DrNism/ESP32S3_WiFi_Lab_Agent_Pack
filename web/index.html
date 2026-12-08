@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>ESP32-S3 WiFi Lab — Quản trị</title>
-<link rel="stylesheet" href="/app.css?v=6">
+<link rel="stylesheet" href="/app.css?v=7">
 </head>
 <body>
 <div id="boot-loading" class="auth-wrap"><div class="auth-card"><h2>ESP32-S3 WiFi Lab</h2><p id="boot-msg" class="muted">Đang tải giao diện quản trị...</p></div></div>
@@ -75,7 +75,7 @@
     </header>
 
     <div class="notice warn compact">
-      HTTP cục bộ qua SoftAP — truy cập trực tiếp qua IP gateway LAN. Không sử dụng trên mạng không tin cậy.
+      HTTP cục bộ qua SoftAP — truy cập qua <strong>http://wifilab.local/</strong>, <strong>http://wifilab.lan/</strong> hoặc <strong>http://192.168.50.1/</strong>. Không sử dụng trên mạng không tin cậy.
     </div>
 
     <div id="toast" class="toast hidden"></div>
@@ -319,6 +319,19 @@
           <button type="button" id="btn-acl-save" class="btn primary">Lưu &amp; Áp dụng MAC ACL</button>
         </div>
       </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h3>Lịch sử thiết bị &amp; Cảnh báo MAC mới</h3>
+          <button type="button" id="btn-cl-ack" class="btn ghost">Đánh dấu đã xem</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>MAC</th><th>Số lần kết nối</th><th>Lần cuối (uptime)</th><th>Trạng thái</th></tr></thead>
+            <tbody id="cl-hist-body"><tr><td colspan="4" class="muted">Chưa có lịch sử thiết bị.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- PAGE: ADBLOCK (HYBRID MINI PI-HOLE) -->
@@ -373,6 +386,30 @@
         <div class="btn-row">
           <button type="button" id="btn-ab-save" class="btn primary">Lưu &amp; Áp dụng AdBlock</button>
           <button type="button" id="btn-ab-reset" class="btn ghost">Xóa thống kê</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Đồng bộ danh sách chặn lớn vào 8 MB PSRAM (tối đa 15.000 tên miền)</h3>
+        <p class="muted small">Tải trực tiếp danh sách mở từ Internet vào PSRAM (tìm kiếm nhị phân &lt;0.1 ms, tự động giải phóng sau mỗi lần reboot).</p>
+        <div class="grid form-grid">
+          <div>
+            <label for="ab-sync-preset">Chọn nguồn danh sách mở</label>
+            <select id="ab-sync-preset">
+              <option value="https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt">HaGeZi Light (Nhẹ, cân bằng)</option>
+              <option value="https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts">StevenBlack Unified Hosts (Phổ biến)</option>
+              <option value="https://small.oisd.nl/domainswild2">OISD Small (Ít chặn nhầm)</option>
+              <option value="custom">URL tuỳ chỉnh...</option>
+            </select>
+          </div>
+          <div>
+            <label for="ab-sync-url">URL danh sách (HTTPS)</label>
+            <input id="ab-sync-url" type="url" value="https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt" maxlength="150">
+          </div>
+        </div>
+        <div id="ab-sync-msg" class="msg info hidden"></div>
+        <div class="btn-row">
+          <button type="button" id="btn-ab-sync" class="btn primary">Tải &amp; Đồng bộ vào PSRAM ngay</button>
         </div>
       </div>
 
@@ -512,6 +549,19 @@
       </div>
 
       <div class="card">
+        <h3>Hẹn giờ bật/tắt Repeater &amp; Tự khởi động lại (Theo giờ NTP UTC+7)</h3>
+        <p class="muted small">Cần đồng bộ giờ NTP (tự động khi có Internet). Trong khung giờ ngủ, Repeater tạm ngắt phát Internet nhưng vẫn giữ SoftAP quản trị.</p>
+        <div class="grid form-grid">
+          <div class="check-wrap"><label><input id="sc-enable" type="checkbox"> Bật lịch tạm ngắt Repeater ban đêm</label></div>
+          <div><label for="sc-off">Giờ tắt (0–23h)</label><input id="sc-off" type="number" min="0" max="23" value="23"></div>
+          <div><label for="sc-on">Giờ bật lại (0–23h)</label><input id="sc-on" type="number" min="0" max="23" value="6"></div>
+          <div class="check-wrap"><label><input id="sc-rb-en" type="checkbox"> Tự khởi động lại bảo trì mỗi ngày</label></div>
+          <div><label for="sc-rb-hr">Giờ tự khởi động lại (0–23h)</label><input id="sc-rb-hr" type="number" min="0" max="23" value="4"></div>
+        </div>
+        <div class="btn-row"><button type="button" id="btn-sc-save" class="btn primary">Lưu lịch trình</button></div>
+      </div>
+
+      <div class="card">
         <h3>Sao lưu &amp; Khôi phục cấu hình (JSON không chứa mật khẩu)</h3>
         <div class="btn-row">
           <button type="button" id="btn-cfg-backup" class="btn ghost">Tải xuống file Backup (.json)</button>
@@ -546,6 +596,6 @@
   </nav>
 </div>
 
-<script src="/app.js?v=6"></script>
+<script src="/app.js?v=7"></script>
 </body>
 </html>

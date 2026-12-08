@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -62,6 +63,9 @@ static SemaphoreHandle_t s_mutex = NULL;
 
 static wifi_runtime_status_t s_status;
 static tracked_client_t s_clients[WIFI_MGR_MAX_CLIENTS];
+static wifi_client_history_t s_client_hist[WIFI_MGR_MAX_HISTORY];
+static size_t s_client_hist_cnt = 0;
+static bool s_sched_sleep_active = false;
 static wifi_scan_item_t s_scan_results[WIFI_MGR_MAX_SCAN_RESULTS];
 static size_t s_scan_count = 0;
 static uint32_t s_scan_ts_s = 0;
@@ -259,6 +263,7 @@ static esp_err_t configure_ap_netif_ip_and_dhcp(const char *ip_s, const char *ma
     s_active_lan_mask_host = ntohl(ip_info.netmask.addr);
     xSemaphoreGive(s_mutex);
 
+    dns_adblock_set_lan_ip(ip_s);
     system_monitor_log("info", "AP LAN configured: %s/%s DHCP %s-%s DNS=%s",
                        ip_s, mask_s, start_s, end_s, dns_str[0] ? dns_str : "(none)");
     return ESP_OK;
@@ -530,11 +535,39 @@ static void wifi_ip_event_handler(void *arg, esp_event_base_t event_base,
                 if (s_clients[i].active) cnt++;
             }
             s_status.client_count = cnt;
+
+            /* Track historical SoftAP clients & alert on brand-new MAC */
+            char mac_str[18];
+            snprintf(mac_str, sizeof(mac_str), "%02X:%02X:%02X:%02X:%02X:%02X",
+                     ev->mac[0], ev->mac[1], ev->mac[2], ev->mac[3], ev->mac[4], ev->mac[5]);
+            uint32_t now_s = (uint32_t)(esp_timer_get_time() / 1000000ULL);
+            bool is_brand_new = true;
+            for (size_t h = 0; h < s_client_hist_cnt; h++) {
+                if (strcmp(s_client_hist[h].mac, mac_str) == 0) {
+                    s_client_hist[h].last_seen_s = now_s;
+                    s_client_hist[h].join_count++;
+                    is_brand_new = false;
+                    break;
+                }
+            }
+            if (is_brand_new) {
+                size_t idx = s_client_hist_cnt < WIFI_MGR_MAX_HISTORY ? s_client_hist_cnt++ : (WIFI_MGR_MAX_HISTORY - 1);
+                strlcpy(s_client_hist[idx].mac, mac_str, sizeof(s_client_hist[idx].mac));
+                s_client_hist[idx].first_seen_s = now_s;
+                s_client_hist[idx].last_seen_s = now_s;
+                s_client_hist[idx].join_count = 1;
+                s_client_hist[idx].is_new_alert = true;
+            }
             xSemaphoreGive(s_mutex);
 
-            char payload[64];
+            char payload[96];
             snprintf(payload, sizeof(payload), "{\"count\":%u}", (unsigned)cnt);
             app_core_emit_event("client", payload);
+            if (is_brand_new) {
+                snprintf(payload, sizeof(payload), "{\"message\":\"Thiet bi moi ket noi SoftAP: %s\"}", mac_str);
+                app_core_emit_event("alert", payload);
+                system_monitor_log("warn", "New device joined SoftAP: %s", mac_str);
+            }
 
             wm_msg_t acl_msg = { .type = WM_MSG_CMD_CHECK_MAC_ACL };
             xQueueSend(s_queue, &acl_msg, 0);
@@ -553,11 +586,39 @@ static void wifi_ip_event_handler(void *arg, esp_event_base_t event_base,
                 if (s_clients[i].active) cnt++;
             }
             s_status.client_count = cnt;
+
+            /* Track historical SoftAP clients & alert on brand-new MAC */
+            char mac_str[18];
+            snprintf(mac_str, sizeof(mac_str), "%02X:%02X:%02X:%02X:%02X:%02X",
+                     ev->mac[0], ev->mac[1], ev->mac[2], ev->mac[3], ev->mac[4], ev->mac[5]);
+            uint32_t now_s = (uint32_t)(esp_timer_get_time() / 1000000ULL);
+            bool is_brand_new = true;
+            for (size_t h = 0; h < s_client_hist_cnt; h++) {
+                if (strcmp(s_client_hist[h].mac, mac_str) == 0) {
+                    s_client_hist[h].last_seen_s = now_s;
+                    s_client_hist[h].join_count++;
+                    is_brand_new = false;
+                    break;
+                }
+            }
+            if (is_brand_new) {
+                size_t idx = s_client_hist_cnt < WIFI_MGR_MAX_HISTORY ? s_client_hist_cnt++ : (WIFI_MGR_MAX_HISTORY - 1);
+                strlcpy(s_client_hist[idx].mac, mac_str, sizeof(s_client_hist[idx].mac));
+                s_client_hist[idx].first_seen_s = now_s;
+                s_client_hist[idx].last_seen_s = now_s;
+                s_client_hist[idx].join_count = 1;
+                s_client_hist[idx].is_new_alert = true;
+            }
             xSemaphoreGive(s_mutex);
 
-            char payload[64];
+            char payload[96];
             snprintf(payload, sizeof(payload), "{\"count\":%u}", (unsigned)cnt);
             app_core_emit_event("client", payload);
+            if (is_brand_new) {
+                snprintf(payload, sizeof(payload), "{\"message\":\"Thiet bi moi ket noi SoftAP: %s\"}", mac_str);
+                app_core_emit_event("alert", payload);
+                system_monitor_log("warn", "New device joined SoftAP: %s", mac_str);
+            }
         } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
             wifi_event_sta_disconnected_t *ev = (wifi_event_sta_disconnected_t *)event_data;
             wm_msg_t msg = { .type = WM_MSG_STA_DISCONNECTED, .reason = ev->reason };
@@ -682,10 +743,54 @@ static void wifi_mgr_task(void *arg)
 {
     wm_msg_t msg;
     int64_t last_rssi_sample_us = 0;
+    int64_t last_sched_check_us = 0;
 
     while (1) {
         bool got_msg = (xQueueReceive(s_queue, &msg, pdMS_TO_TICKS(500)) == pdTRUE);
         int64_t now_us = esp_timer_get_time();
+
+        /* NTP-based Repeater sleep schedule & daily maintenance reboot (every 30s) */
+        if ((now_us - last_sched_check_us) >= 30000000LL) {
+            last_sched_check_us = now_us;
+            time_t epoch = 0;
+            time(&epoch);
+            if (epoch > 1700000000) {
+                struct tm ti;
+                localtime_r(&epoch, &ti);
+                app_config_t *scfg = calloc(1, sizeof(app_config_t));
+                if (scfg) {
+                    config_store_get(scfg);
+                    if (scfg->auto_reboot_enabled && ti.tm_hour == scfg->auto_reboot_hour &&
+                        ti.tm_min == 0 && (now_us / 1000000LL) > 120) {
+                        system_monitor_log("warn", "Scheduled daily reboot at %02d:00", ti.tm_hour);
+                        mbedtls_platform_zeroize(scfg, sizeof(app_config_t));
+                        free(scfg);
+                        vTaskDelay(pdMS_TO_TICKS(1000));
+                        esp_restart();
+                    }
+                    if (scfg->sched_enabled && scfg->sched_off_hour != scfg->sched_on_hour) {
+                        bool in_sleep = false;
+                        if (scfg->sched_off_hour < scfg->sched_on_hour) {
+                            in_sleep = (ti.tm_hour >= scfg->sched_off_hour && ti.tm_hour < scfg->sched_on_hour);
+                        } else {
+                            in_sleep = (ti.tm_hour >= scfg->sched_off_hour || ti.tm_hour < scfg->sched_on_hour);
+                        }
+                        if (in_sleep && !s_sched_sleep_active) {
+                            s_sched_sleep_active = true;
+                            system_monitor_log("info", "Schedule: pausing Repeater for sleep window (%02d:00-%02d:00)",
+                                               scfg->sched_off_hour, scfg->sched_on_hour);
+                            wifi_manager_set_repeater_enabled(false);
+                        } else if (!in_sleep && s_sched_sleep_active) {
+                            s_sched_sleep_active = false;
+                            system_monitor_log("info", "Schedule: resuming Repeater at %02d:00", scfg->sched_on_hour);
+                            wifi_manager_set_repeater_enabled(true);
+                        }
+                    }
+                    mbedtls_platform_zeroize(scfg, sizeof(app_config_t));
+                    free(scfg);
+                }
+            }
+        }
 
         /* Check transactional config apply timeout */
         if (s_apply_in_progress && now_us > s_apply_deadline_us) {
@@ -1252,6 +1357,28 @@ size_t wifi_manager_get_clients(wifi_client_info_t *out_clients, size_t max_clie
     }
     xSemaphoreGive(s_mutex);
     return count;
+}
+
+size_t wifi_manager_get_client_history(wifi_client_history_t *out_hist, size_t max_hist)
+{
+    if (!s_mutex || !out_hist || max_hist == 0) return 0;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    size_t n = s_client_hist_cnt < max_hist ? s_client_hist_cnt : max_hist;
+    for (size_t i = 0; i < n; i++) {
+        out_hist[i] = s_client_hist[i];
+    }
+    xSemaphoreGive(s_mutex);
+    return n;
+}
+
+void wifi_manager_ack_client_alerts(void)
+{
+    if (!s_mutex) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < s_client_hist_cnt; i++) {
+        s_client_hist[i].is_new_alert = false;
+    }
+    xSemaphoreGive(s_mutex);
 }
 
 size_t wifi_manager_get_last_scan(wifi_scan_item_t *out_items, size_t max_items,

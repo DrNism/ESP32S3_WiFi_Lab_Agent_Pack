@@ -1,5 +1,6 @@
 #include "dns_adblock.h"
 #include "config_store.h"
+#include "app_core.h"
 #include "system_monitor.h"
 
 #include <ctype.h>
@@ -10,6 +11,8 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "lwip/sockets.h"
@@ -22,6 +25,8 @@ static const char *TAG = "dns_adblock";
 #define DNS_CACHE_SIZE   64
 #define DNS_CACHE_TTL_S  120
 #define ADGUARD_DNS_IP   "94.140.14.14"
+#define SYNC_MAX_DOMAINS 15000
+#define SYNC_DOMAIN_LEN  48
 
 /* Curated high-impact global + Vietnamese ad/tracker/telemetry domains */
 static const char *const k_builtin_blocklist[] = {
@@ -115,6 +120,12 @@ static bool s_running = false;
 static bool s_enabled = true;
 static bool s_hybrid_adguard = true;
 static char s_upstream_dns[16] = ADGUARD_DNS_IP;
+static char s_lan_ip[16] = "192.168.50.1";
+
+/* PSRAM-backed sorted domain array for large synced blocklists (O(log N) lookup) */
+static char (*s_synced_list)[SYNC_DOMAIN_LEN] = NULL;
+static uint32_t s_synced_count = 0;
+static bool s_sync_running = false;
 
 static uint8_t s_custom_block_cnt = 0;
 static char s_custom_block[CONFIG_MAX_ADBLOCK][CONFIG_DOMAIN_MAX_LEN];
@@ -179,6 +190,70 @@ static int parse_dns_question(const uint8_t *pkt, size_t pkt_len, char *out_name
     return 0;
 }
 
+static int cmp_domain(const void *a, const void *b)
+{
+    return strcmp((const char *)a, (const char *)b);
+}
+
+static bool is_in_synced_list_locked(const char *domain)
+{
+    if (!s_synced_list || s_synced_count == 0 || !domain) return false;
+    /* Check exact match and parent domain suffixes (e.g. a.b.c -> b.c) */
+    const char *p = domain;
+    while (p && *p) {
+        size_t len = strlen(p);
+        if (len > 3 && len < SYNC_DOMAIN_LEN) {
+            if (bsearch(p, s_synced_list, s_synced_count, SYNC_DOMAIN_LEN, cmp_domain) != NULL) {
+                return true;
+            }
+        }
+        p = strchr(p, '.');
+        if (p) p++;
+    }
+    return false;
+}
+
+static size_t build_a_response(const uint8_t *req, size_t req_len, size_t qend,
+                               uint16_t qtype, uint32_t ipv4_net_order, uint8_t *out_resp)
+{
+    if (qend > DNS_MAX_PKT - 16 || qend > req_len) return 0;
+    memcpy(out_resp, req, qend);
+    out_resp[2] = 0x81;
+    out_resp[4] = 0x00; out_resp[5] = 0x01;
+    out_resp[8] = 0x00; out_resp[9] = 0x00;
+    out_resp[10] = 0x00; out_resp[11] = 0x00;
+
+    if (qtype == 1) {
+        out_resp[3] = 0x80;
+        out_resp[6] = 0x00; out_resp[7] = 0x01;
+        uint8_t ans[16] = {
+            0xC0, 0x0C,
+            0x00, 0x01,
+            0x00, 0x01,
+            0x00, 0x00, 0x00, 0x3C,
+            0x00, 0x04,
+            0, 0, 0, 0
+        };
+        memcpy(ans + 12, &ipv4_net_order, 4);
+        memcpy(out_resp + qend, ans, sizeof(ans));
+        return qend + sizeof(ans);
+    } else {
+        out_resp[3] = 0x80; /* NOERROR empty answer for AAAA of local host */
+        out_resp[6] = 0x00; out_resp[7] = 0x00;
+        return qend;
+    }
+}
+
+static bool is_local_appliance_host(const char *qname)
+{
+    return (strcmp(qname, "wifilab.local") == 0 ||
+            strcmp(qname, "repeater.local") == 0 ||
+            strcmp(qname, "esp32.local") == 0 ||
+            strcmp(qname, "wifilab.lan") == 0 ||
+            strcmp(qname, "repeater.lan") == 0 ||
+            strcmp(qname, "wifilab.home") == 0);
+}
+
 static size_t build_blocked_response(const uint8_t *req, size_t req_len, size_t qend,
                                      uint16_t qtype, uint8_t *out_resp)
 {
@@ -223,12 +298,16 @@ static bool should_block_domain(const char *domain)
             return false;
         }
     }
-    /* 2. Custom user blocklist */
+    /* 2. Custom user blocklist + PSRAM synced blocklist */
     for (uint8_t i = 0; i < s_custom_block_cnt; i++) {
         if (domain_matches_rule(domain, s_custom_block[i])) {
             xSemaphoreGive(s_mutex);
             return true;
         }
+    }
+    if (is_in_synced_list_locked(domain)) {
+        xSemaphoreGive(s_mutex);
+        return true;
     }
     xSemaphoreGive(s_mutex);
 
@@ -372,6 +451,19 @@ static void dns_proxy_task(void *arg)
         s_total_queries++;
         xSemaphoreGive(s_mutex);
 
+        /* 0. Local appliance hostnames (wifilab.local / repeater.local / esp32.local) */
+        if (is_local_appliance_host(qname)) {
+            char lip[16];
+            xSemaphoreTake(s_mutex, portMAX_DELAY);
+            strlcpy(lip, s_lan_ip, sizeof(lip));
+            xSemaphoreGive(s_mutex);
+            size_t rlen = build_a_response(req_buf, (size_t)len, qend, qtype, ipaddr_addr(lip), resp_buf);
+            if (rlen > 0) {
+                sendto(sock, resp_buf, rlen, 0, (struct sockaddr *)&cli, clilen);
+            }
+            continue;
+        }
+
         /* 1. Check AdBlock filter */
         if (should_block_domain(qname)) {
             size_t rlen = build_blocked_response(req_buf, (size_t)len, qend, qtype, resp_buf);
@@ -457,6 +549,166 @@ void dns_adblock_set_upstream_dns(const char *ip_str)
     xSemaphoreGive(s_mutex);
 }
 
+void dns_adblock_set_lan_ip(const char *ip_str)
+{
+    if (!s_mutex || !ip_str || !ip_str[0]) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    strlcpy(s_lan_ip, ip_str, sizeof(s_lan_ip));
+    xSemaphoreGive(s_mutex);
+}
+
+typedef struct {
+    char job_id[JOB_ID_MAX_LEN];
+    char url[160];
+} sync_task_arg_t;
+
+static bool extract_domain_from_line(char *line, char *out, size_t out_len)
+{
+    /* Strip comments & whitespace */
+    char *hash = strchr(line, '#');
+    if (hash) *hash = '\0';
+    while (*line && isspace((unsigned char)*line)) line++;
+    size_t len = strlen(line);
+    while (len > 0 && isspace((unsigned char)line[len - 1])) line[--len] = '\0';
+    if (len < 4 || line[0] == '!' || line[0] == '|') return false;
+
+    /* Handle hosts format: "0.0.0.0 domain.com" or "127.0.0.1 domain.com" */
+    if (strncmp(line, "0.0.0.0", 7) == 0 || strncmp(line, "127.0.0.1", 9) == 0) {
+        char *sp = strpbrk(line, " \t");
+        if (!sp) return false;
+        while (*sp && isspace((unsigned char)*sp)) sp++;
+        line = sp;
+    }
+    /* Strip leading wildcard "*." if present */
+    if (line[0] == '*' && line[1] == '.') line += 2;
+    /* Cut at first space if trailing comment/alias */
+    char *sp = strpbrk(line, " \t");
+    if (sp) *sp = '\0';
+
+    len = strlen(line);
+    if (len < 4 || len >= out_len || !strchr(line, '.')) return false;
+    if (strcmp(line, "localhost") == 0 || strcmp(line, "local") == 0) return false;
+
+    for (size_t i = 0; i < len; i++) {
+        char c = (char)tolower((unsigned char)line[i]);
+        if (!(isalnum((unsigned char)c) || c == '.' || c == '-')) return false;
+        out[i] = c;
+    }
+    out[len] = '\0';
+    return true;
+}
+
+static void adblock_sync_task(void *arg)
+{
+    sync_task_arg_t *a = (sync_task_arg_t *)arg;
+    app_job_update(a->job_id, JOB_STATE_RUNNING, 15, "Dang tai danh sach chan quang cao vao PSRAM...", NULL);
+
+    char (*new_list)[SYNC_DOMAIN_LEN] = heap_caps_calloc(SYNC_MAX_DOMAINS, SYNC_DOMAIN_LEN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!new_list) {
+        app_job_update(a->job_id, JOB_STATE_FAILED, 100, "Khong du PSRAM cho danh sach AdBlock", NULL);
+        s_sync_running = false;
+        free(a);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    esp_http_client_config_t cfg = {
+        .url = a->url,
+        .method = HTTP_METHOD_GET,
+        .timeout_ms = 12000,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .buffer_size = 4096
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client || esp_http_client_open(client, 0) != ESP_OK) {
+        if (client) esp_http_client_cleanup(client);
+        free(new_list);
+        app_job_update(a->job_id, JOB_STATE_FAILED, 100, "Khong the ket noi may chu tai danh sach", NULL);
+        s_sync_running = false;
+        free(a);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    esp_http_client_fetch_headers(client);
+    char *chunk = malloc(2048);
+    char line[160];
+    size_t line_len = 0;
+    uint32_t count = 0;
+
+    if (chunk) {
+        while (count < SYNC_MAX_DOMAINS) {
+            int r = esp_http_client_read(client, chunk, 2048);
+            if (r <= 0) break;
+            for (int i = 0; i < r && count < SYNC_MAX_DOMAINS; i++) {
+                char c = chunk[i];
+                if (c == '\n' || c == '\r') {
+                    if (line_len > 0) {
+                        line[line_len] = '\0';
+                        if (extract_domain_from_line(line, new_list[count], SYNC_DOMAIN_LEN)) {
+                            count++;
+                        }
+                        line_len = 0;
+                    }
+                } else if (line_len + 1 < sizeof(line)) {
+                    line[line_len++] = c;
+                }
+            }
+        }
+        free(chunk);
+    }
+
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+
+    if (count == 0) {
+        free(new_list);
+        app_job_update(a->job_id, JOB_STATE_FAILED, 100, "Khong doc duoc ten mien nao tu URL nay", NULL);
+        s_sync_running = false;
+        free(a);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    app_job_update(a->job_id, JOB_STATE_RUNNING, 85, "Dang sap xep chi muc tim kiem nhi phan...", NULL);
+    qsort(new_list, count, SYNC_DOMAIN_LEN, cmp_domain);
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    char (*old_list)[SYNC_DOMAIN_LEN] = s_synced_list;
+    s_synced_list = new_list;
+    s_synced_count = count;
+    if (s_cache) memset(s_cache, 0, sizeof(dns_cache_entry_t) * DNS_CACHE_SIZE);
+    xSemaphoreGive(s_mutex);
+    if (old_list) free(old_list);
+
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Da dong bo %lu ten mien vao PSRAM", (unsigned long)count);
+    char res[96];
+    snprintf(res, sizeof(res), "{\"synced_rules\":%lu}", (unsigned long)count);
+    app_job_update(a->job_id, JOB_STATE_DONE, 100, msg, res);
+    system_monitor_log("info", "AdBlock PSRAM sync complete: %lu domains", (unsigned long)count);
+
+    s_sync_running = false;
+    free(a);
+    vTaskDelete(NULL);
+}
+
+esp_err_t dns_adblock_start_sync(const char *job_id, const char *url)
+{
+    if (!job_id || !url || s_sync_running) return ESP_ERR_INVALID_STATE;
+    sync_task_arg_t *a = calloc(1, sizeof(sync_task_arg_t));
+    if (!a) return ESP_ERR_NO_MEM;
+    strlcpy(a->job_id, job_id, sizeof(a->job_id));
+    strlcpy(a->url, url, sizeof(a->url));
+    s_sync_running = true;
+    if (xTaskCreate(adblock_sync_task, "adblock_sync", 8192, a, 4, NULL) != pdPASS) {
+        s_sync_running = false;
+        free(a);
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
 void dns_adblock_get_stats(adblock_stats_t *out_stats)
 {
     if (!out_stats || !s_mutex) return;
@@ -470,6 +722,7 @@ void dns_adblock_get_stats(adblock_stats_t *out_stats)
     out_stats->blocked_queries = s_blocked_queries;
     out_stats->cache_hits = s_cache_hits;
     out_stats->builtin_rules = BUILTIN_COUNT;
+    out_stats->synced_rules = s_synced_count;
     out_stats->recent_count = s_recent_count;
     size_t start = (s_recent_head + ADBLOCK_RECENT_MAX - s_recent_count) % ADBLOCK_RECENT_MAX;
     for (size_t i = 0; i < s_recent_count; i++) {

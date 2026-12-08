@@ -12,7 +12,16 @@ extern "C" {
 
 #define WIFI_MGR_MAX_SCAN_RESULTS 32
 #define WIFI_MGR_MAX_CLIENTS      8
+#define WIFI_MGR_MAX_HISTORY      16
 #define WIFI_MGR_RSSI_HISTORY_LEN 60
+
+typedef struct {
+    char mac[18];
+    uint32_t first_seen_s;
+    uint32_t last_seen_s;
+    uint32_t join_count;
+    bool is_new_alert;
+} wifi_client_history_t;
 
 typedef struct {
     char ssid[33];
@@ -83,6 +92,8 @@ esp_err_t wifi_manager_restart_service(void);
 
 /* Monitoring data */
 size_t wifi_manager_get_clients(wifi_client_info_t *out_clients, size_t max_clients);
+size_t wifi_manager_get_client_history(wifi_client_history_t *out_hist, size_t max_hist);
+void wifi_manager_ack_client_alerts(void);
 size_t wifi_manager_get_last_scan(wifi_scan_item_t *out_items, size_t max_items,
                                   uint32_t *out_timestamp_s, uint32_t *out_duration_ms);
 size_t wifi_manager_get_rssi_history(rssi_sample_t *out_samples, size_t max_samples);

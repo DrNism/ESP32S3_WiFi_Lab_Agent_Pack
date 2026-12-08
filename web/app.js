@@ -97,6 +97,7 @@ function connectWS() {
     try {
       const m = JSON.parse(ev.data);
       if (m.type === 'status' || m.type === 'client') refreshStatus();
+      if (m.type === 'alert' && m.data && m.data.message) { toast('Cảnh báo: ' + m.data.message); if (currentPage === 'clients') loadClientHistory(); }
       if (m.type === 'log' && currentPage === 'system') loadLogs();
     } catch (_) {}
   };
@@ -400,19 +401,19 @@ function switchPage(page) {
   const titles = {dashboard:'Tổng quan',repeater:'Cấu hình Repeater',clients:'Thiết bị kết nối',adblock:'Lọc quảng cáo (AdBlock)',analyzer:'Phân tích Wi-Fi',diagnostics:'Chẩn đoán mạng',system:'Hệ thống'};
   $('page-title').textContent = titles[page] || page;
   if (page === 'repeater') { loadRepeaterConfig(); loadProfiles(); loadProSettings(); }
-  if (page === 'clients') { loadClients(); loadAcl(); }
+  if (page === 'clients') { loadClients(); loadAcl(); loadClientHistory(); }
   if (page === 'adblock') { loadAdblock(); }
   if (page === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
-  if (page === 'system') { loadSystemInfo(); loadLogs(); }
+  if (page === 'system') { loadSystemInfo(); loadLogs(); loadSchedule(); }
 }
 
 function refreshAll() {
   refreshStatus();
   if (currentPage === 'repeater') { loadRepeaterConfig(); loadProfiles(); loadProSettings(); }
-  if (currentPage === 'clients') { loadClients(); loadAcl(); }
+  if (currentPage === 'clients') { loadClients(); loadAcl(); loadClientHistory(); }
   if (currentPage === 'adblock') { loadAdblock(); }
   if (currentPage === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
-  if (currentPage === 'system') { loadSystemInfo(); loadLogs(); }
+  if (currentPage === 'system') { loadSystemInfo(); loadLogs(); loadSchedule(); }
 }
 
 /* Event bindings */
@@ -727,7 +728,7 @@ async function loadAdblock() {
     $('ab-total').textContent = String(tot);
     $('ab-blocked').textContent = blk + ' (' + pct + '%)';
     $('ab-cache').textContent = String(d.cache_hits || 0);
-    $('ab-rules').textContent = 'Luật tích hợp: ' + (d.builtin_rules || 0) + ' tên miền (+ AdGuard)';
+    $('ab-rules').textContent = 'Luật tích hợp: ' + (d.builtin_rules || 0) + ' | PSRAM synced: ' + (d.synced_rules || 0);
     $('ab-enable').checked = !!d.enabled;
     $('ab-hybrid').checked = !!d.hybrid_adguard;
     abBlocklist = Array.isArray(d.blocklist) ? d.blocklist.slice() : [];
@@ -772,6 +773,72 @@ $('btn-ab-save').onclick = async () => {
 $('btn-ab-reset').onclick = async () => {
   try { await api('/adblock/reset-stats', {method: 'POST', body: '{}'}); toast('Đã xóa thống kê AdBlock'); loadAdblock(); }
   catch (e) { toast('Lỗi: ' + e.message); }
+};
+
+$('ab-sync-preset').onchange = () => {
+  const v = $('ab-sync-preset').value;
+  if (v !== 'custom') $('ab-sync-url').value = v;
+};
+
+$('btn-ab-sync').onclick = async () => {
+  const btn = $('btn-ab-sync'), msg = $('ab-sync-msg');
+  btn.disabled = true;
+  msg.className = 'msg info';
+  msg.textContent = 'Đang bắt đầu đồng bộ danh sách vào PSRAM...';
+  try {
+    const j = await api('/adblock/sync', {method: 'POST', body: JSON.stringify({url: $('ab-sync-url').value.trim()})});
+    const res = await pollJob(j.job_id, (st) => { msg.textContent = st.message + ' (' + st.progress + '%)'; });
+    if (res.state === 'done') {
+      msg.className = 'msg info';
+      msg.textContent = res.message;
+      toast(res.message);
+      loadAdblock();
+    } else {
+      msg.className = 'msg error';
+      msg.textContent = 'Thất bại: ' + res.message;
+    }
+  } catch (e) { msg.className = 'msg error'; msg.textContent = 'Lỗi: ' + e.message; }
+  finally { btn.disabled = false; }
+};
+
+async function loadClientHistory() {
+  try {
+    const d = await api('/clients/history');
+    const arr = d.history || [];
+    $('cl-hist-body').innerHTML = arr.length ? arr.map(h =>
+      '<tr><td>' + esc(h.mac) + '</td><td>' + esc(h.join_count) + '</td><td>' + fmtDur(h.last_seen_s) +
+      '</td><td>' + (h.is_new_alert ? '<span class="pill warn">Thiết bị mới</span>' : '<span class="muted">Đã biết</span>') + '</td></tr>'
+    ).join('') : '<tr><td colspan="4" class="muted">Chưa có lịch sử thiết bị.</td></tr>';
+  } catch (_) {}
+}
+
+$('btn-cl-ack').onclick = async () => {
+  try { await api('/clients/ack-alerts', {method: 'POST', body: '{}'}); toast('Đã đánh dấu tất cả cảnh báo là đã xem'); loadClientHistory(); }
+  catch (e) { toast('Lỗi: ' + e.message); }
+};
+
+async function loadSchedule() {
+  try {
+    const d = await api('/system/schedule');
+    $('sc-enable').checked = !!d.sched_enabled;
+    $('sc-off').value = (d.sched_off_hour !== undefined ? d.sched_off_hour : 23);
+    $('sc-on').value = (d.sched_on_hour !== undefined ? d.sched_on_hour : 6);
+    $('sc-rb-en').checked = !!d.auto_reboot_enabled;
+    $('sc-rb-hr').value = (d.auto_reboot_hour !== undefined ? d.auto_reboot_hour : 4);
+  } catch (_) {}
+}
+
+$('btn-sc-save').onclick = async () => {
+  try {
+    await api('/system/schedule', {method: 'PUT', body: JSON.stringify({
+      sched_enabled: $('sc-enable').checked,
+      sched_off_hour: Number($('sc-off').value),
+      sched_on_hour: Number($('sc-on').value),
+      auto_reboot_enabled: $('sc-rb-en').checked,
+      auto_reboot_hour: Number($('sc-rb-hr').value)
+    })});
+    toast('Đã lưu lịch trình NTP');
+  } catch (e) { toast('Lỗi: ' + e.message); }
 };
 
 $('form-chg-pass').onsubmit = async (e) => {

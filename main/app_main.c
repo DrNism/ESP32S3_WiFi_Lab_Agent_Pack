@@ -1,5 +1,6 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "mdns.h"
 #include "config_store.h"
 #include "system_monitor.h"
 #include "app_core.h"
@@ -19,6 +20,12 @@ void app_main(void)
     ESP_ERROR_CHECK(app_core_init());
     ESP_ERROR_CHECK(auth_manager_init());
     ESP_ERROR_CHECK(wifi_manager_init());
+    if (mdns_init() == ESP_OK) {
+        mdns_hostname_set("wifilab");
+        mdns_instance_name_set("ESP32-S3 WiFi Lab");
+        mdns_service_add("ESP32-S3 WiFi Lab", "_http", "_tcp", 80, NULL, 0);
+        system_monitor_log("info", "Official mDNS started: http://wifilab.local/");
+    }
     ESP_ERROR_CHECK(dns_adblock_init());
     ESP_ERROR_CHECK(diagnostics_init());
     ESP_ERROR_CHECK(web_server_start());

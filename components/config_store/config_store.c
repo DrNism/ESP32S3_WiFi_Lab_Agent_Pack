@@ -108,6 +108,48 @@ typedef struct {
     portmap_rule_t portmaps[CONFIG_MAX_PORTMAPS];
 } app_config_v4_t;
 
+typedef struct {
+    uint32_t schema_version;
+    bool provisioned;
+    uint8_t admin_salt[CONFIG_SALT_LEN];
+    uint8_t admin_hash[CONFIG_HASH_LEN];
+
+    bool upstream_configured;
+    char upstream_ssid[CONFIG_SSID_MAX_LEN + 1];
+    char upstream_pass[CONFIG_PASS_MAX_LEN + 1];
+
+    bool ap_enabled;
+    char ap_ssid[CONFIG_SSID_MAX_LEN + 1];
+    char ap_pass[CONFIG_PASS_MAX_LEN + 1];
+    uint8_t ap_max_clients;
+
+    char lan_ip[CONFIG_IP_STR_LEN];
+    char lan_mask[CONFIG_IP_STR_LEN];
+    char dhcp_start[CONFIG_IP_STR_LEN];
+    char dhcp_end[CONFIG_IP_STR_LEN];
+
+    bool auto_reconnect;
+    bool repeater_enabled;
+
+    wifi_backup_profile_t backup_profiles[CONFIG_MAX_PROFILES];
+    uint8_t mac_filter_mode;
+    uint8_t mac_rule_count;
+    uint8_t mac_rules[CONFIG_MAX_MAC_RULES][6];
+
+    char custom_dns[CONFIG_IP_STR_LEN];
+    uint8_t wifi_tx_power_dbm;
+    bool wifi_ps_disabled;
+    uint8_t portmap_count;
+    portmap_rule_t portmaps[CONFIG_MAX_PORTMAPS];
+
+    bool adblock_enabled;
+    bool adblock_hybrid_adguard;
+    uint8_t adblock_block_count;
+    char adblock_blocklist[CONFIG_MAX_ADBLOCK][CONFIG_DOMAIN_MAX_LEN];
+    uint8_t adblock_allow_count;
+    char adblock_allowlist[CONFIG_MAX_ALLOWLIST][CONFIG_DOMAIN_MAX_LEN];
+} app_config_v5_t;
+
 static void build_default_config(app_config_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
@@ -136,6 +178,11 @@ static void build_default_config(app_config_t *cfg)
     cfg->adblock_hybrid_adguard = true;
     cfg->adblock_block_count = 0;
     cfg->adblock_allow_count = 0;
+    cfg->sched_enabled = false;
+    cfg->sched_off_hour = 23;
+    cfg->sched_on_hour = 6;
+    cfg->auto_reboot_enabled = false;
+    cfg->auto_reboot_hour = 4;
 }
 
 static bool validate_loaded_config(const app_config_t *cfg)
@@ -162,6 +209,9 @@ static bool validate_loaded_config(const app_config_t *cfg)
         return false;
     }
     if (cfg->adblock_block_count > CONFIG_MAX_ADBLOCK || cfg->adblock_allow_count > CONFIG_MAX_ALLOWLIST) {
+        return false;
+    }
+    if (cfg->sched_off_hour > 23 || cfg->sched_on_hour > 23 || cfg->auto_reboot_hour > 23) {
         return false;
     }
     if (cfg->custom_dns[0] != '\0' && !config_validate_ipv4(cfg->custom_dns, NULL)) {
@@ -220,6 +270,33 @@ esp_err_t config_store_init(void)
             } else {
                 nvs_close(handle);
             }
+        } else if (ret == ESP_OK && len == sizeof(app_config_v5_t)) {
+            app_config_v5_t *old5 = calloc(1, sizeof(app_config_v5_t));
+            app_config_t *migrated = calloc(1, sizeof(app_config_t));
+            if (old5 && migrated) {
+                ret = nvs_get_blob(handle, NVS_KEY_BLOB, old5, &len);
+                nvs_close(handle);
+                if (ret == ESP_OK && old5->schema_version == 5) {
+                    memcpy(migrated, old5, sizeof(app_config_v5_t));
+                    migrated->schema_version = CONFIG_SCHEMA_VERSION;
+                    migrated->sched_enabled = false;
+                    migrated->sched_off_hour = 23;
+                    migrated->sched_on_hour = 6;
+                    migrated->auto_reboot_enabled = false;
+                    migrated->auto_reboot_hour = 4;
+                    if (validate_loaded_config(migrated)) {
+                        s_cfg = *migrated;
+                        s_initialized = true;
+                        config_store_save(&s_cfg);
+                        ESP_LOGI(TAG, "Migrated NVS config schema v5 -> v%d cleanly (ap_ssid=%s)",
+                                 CONFIG_SCHEMA_VERSION, s_cfg.ap_ssid);
+                    }
+                }
+            } else {
+                nvs_close(handle);
+            }
+            if (old5) { mbedtls_platform_zeroize(old5, sizeof(app_config_v5_t)); free(old5); }
+            if (migrated) { mbedtls_platform_zeroize(migrated, sizeof(app_config_t)); free(migrated); }
         } else if (ret == ESP_OK && len == sizeof(app_config_v4_t)) {
             app_config_v4_t *old4 = calloc(1, sizeof(app_config_v4_t));
             app_config_t *migrated = calloc(1, sizeof(app_config_t));

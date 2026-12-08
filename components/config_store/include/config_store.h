@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define CONFIG_SCHEMA_VERSION 5
+#define CONFIG_SCHEMA_VERSION 6
 #define CONFIG_SSID_MAX_LEN   32
 #define CONFIG_PASS_MAX_LEN   64
 #define CONFIG_IP_STR_LEN     16
@@ -91,6 +91,13 @@ typedef struct {
     char adblock_blocklist[CONFIG_MAX_ADBLOCK][CONFIG_DOMAIN_MAX_LEN];
     uint8_t adblock_allow_count;
     char adblock_allowlist[CONFIG_MAX_ALLOWLIST][CONFIG_DOMAIN_MAX_LEN];
+
+    /* v6 Scheduler (NTP UTC+7) */
+    bool sched_enabled;
+    uint8_t sched_off_hour;      /* 0..23 */
+    uint8_t sched_on_hour;       /* 0..23 */
+    bool auto_reboot_enabled;
+    uint8_t auto_reboot_hour;    /* 0..23 */
 } app_config_t;
 
 esp_err_t config_store_init(void);
