@@ -16,6 +16,8 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "lwip/inet.h"
+#include "lwip/lwip_napt.h"
+#include "lwip/tcpip.h"
 #include "dhcpserver/dhcpserver.h"
 #include "cJSON.h"
 #include "mbedtls/platform_util.h"
@@ -32,6 +34,7 @@ typedef enum {
     WM_MSG_CMD_APPLY_CONFIG,
     WM_MSG_CMD_SET_REPEATER,
     WM_MSG_CMD_CHECK_MAC_ACL,
+    WM_MSG_CMD_APPLY_PRO,
     WM_MSG_CMD_RESTART,
     WM_MSG_RECONNECT_TICK
 } wm_msg_type_t;
@@ -40,7 +43,7 @@ typedef struct {
     wm_msg_type_t type;
     uint8_t reason;
     char job_id[JOB_ID_MAX_LEN];
-    app_config_t pending_cfg;
+    app_config_t *pending_cfg;
     bool test_upstream;
 } wm_msg_t;
 
@@ -86,6 +89,54 @@ static uint32_t s_auth_fail_count = 0;
 static int s_active_profile_idx = -1; /* -1 = primary, 0..2 = backup_profiles */
 static uint32_t s_active_lan_ip_host = 0;
 static uint32_t s_active_lan_mask_host = 0;
+
+/* Track applied portmaps so we can cleanly remove old rules before re-applying */
+static portmap_rule_t s_applied_pm[CONFIG_MAX_PORTMAPS];
+static uint8_t s_applied_pm_count = 0;
+
+static void apply_rf_settings(const app_config_t *cfg)
+{
+    if (cfg->wifi_tx_power_dbm >= 8 && cfg->wifi_tx_power_dbm < 20) {
+        int8_t power_qdbm = (int8_t)(cfg->wifi_tx_power_dbm * 4);
+        esp_wifi_set_max_tx_power(power_qdbm);
+    }
+    if (cfg->wifi_ps_disabled) {
+        esp_wifi_set_ps(WIFI_PS_NONE);
+    }
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_status.wifi_tx_power_dbm = cfg->wifi_tx_power_dbm;
+    s_status.wifi_ps_disabled = cfg->wifi_ps_disabled;
+    xSemaphoreGive(s_mutex);
+}
+
+static void sync_portmap_rules(const app_config_t *cfg)
+{
+    LOCK_TCPIP_CORE();
+    for (uint8_t i = 0; i < s_applied_pm_count; i++) {
+        ip_portmap_remove(s_applied_pm[i].proto, s_applied_pm[i].ext_port);
+    }
+    s_applied_pm_count = 0;
+
+    if (s_nat_active && s_sta_netif && cfg->portmap_count > 0) {
+        esp_netif_ip_info_t sta_ip;
+        if (esp_netif_get_ip_info(s_sta_netif, &sta_ip) == ESP_OK && sta_ip.ip.addr != 0) {
+            for (uint8_t i = 0; i < cfg->portmap_count && i < CONFIG_MAX_PORTMAPS; i++) {
+                u32_t daddr = ipaddr_addr(cfg->portmaps[i].int_ip);
+                if (daddr != IPADDR_NONE && cfg->portmaps[i].ext_port > 0 && cfg->portmaps[i].int_port > 0) {
+                    if (ip_portmap_add(cfg->portmaps[i].proto, sta_ip.ip.addr,
+                                       cfg->portmaps[i].ext_port, daddr, cfg->portmaps[i].int_port)) {
+                        s_applied_pm[s_applied_pm_count++] = cfg->portmaps[i];
+                    }
+                }
+            }
+        }
+    }
+    UNLOCK_TCPIP_CORE();
+    if (s_applied_pm_count > 0) {
+        system_monitor_log("info", "Applied %u NAPT port forwarding rules", (unsigned)s_applied_pm_count);
+    }
+}
 
 static const char *auth_mode_str(wifi_auth_mode_t m)
 {
@@ -393,12 +444,15 @@ static void enable_nat_for_upstream(void)
         }
     }
 
-    /* Fetch upstream DNS from STA DHCP lease; fallback to 8.8.8.8 if 0.0.0.0 */
+    /* Use custom DNS override if configured; otherwise upstream STA DHCP DNS (fallback 8.8.8.8) */
     esp_netif_dns_info_t sta_dns;
     memset(&sta_dns, 0, sizeof(sta_dns));
     esp_ip4_addr_t dns_to_offer = { .addr = 0 };
-    if (esp_netif_get_dns_info(s_sta_netif, ESP_NETIF_DNS_MAIN, &sta_dns) == ESP_OK &&
-        sta_dns.ip.u_addr.ip4.addr != 0) {
+    if (cfg.custom_dns[0] != '\0' && config_validate_ipv4(cfg.custom_dns, NULL)) {
+        dns_to_offer.addr = ipaddr_addr(cfg.custom_dns);
+        system_monitor_log("info", "Using custom DNS override for AP clients: %s", cfg.custom_dns);
+    } else if (esp_netif_get_dns_info(s_sta_netif, ESP_NETIF_DNS_MAIN, &sta_dns) == ESP_OK &&
+               sta_dns.ip.u_addr.ip4.addr != 0) {
         dns_to_offer = sta_dns.ip.u_addr.ip4;
     } else {
         dns_to_offer.addr = ipaddr_addr("8.8.8.8");
@@ -421,6 +475,7 @@ static void enable_nat_for_upstream(void)
             strlcpy(s_status.nat_state, "active", sizeof(s_status.nat_state));
             xSemaphoreGive(s_mutex);
             system_monitor_log("info", "IPv4 NAPT enabled on SoftAP (%s -> upstream)", use_ip);
+            sync_portmap_rules(&cfg);
             app_core_set_state(APP_STATE_REPEATER_ONLINE, "Upstream connected and NAPT active");
         } else {
             xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -444,6 +499,8 @@ static void wifi_ip_event_handler(void *arg, esp_event_base_t event_base,
     if (event_base == WIFI_EVENT) {
         if (event_id == WIFI_EVENT_AP_STACONNECTED) {
             wifi_event_ap_staconnected_t *ev = (wifi_event_ap_staconnected_t *)event_data;
+            ESP_LOGI(TAG, "AP STA joined: %02X:%02X:%02X:%02X:%02X:%02X AID=%u",
+                     ev->mac[0], ev->mac[1], ev->mac[2], ev->mac[3], ev->mac[4], ev->mac[5], ev->aid);
             xSemaphoreTake(s_mutex, portMAX_DELAY);
             for (int i = 0; i < WIFI_MGR_MAX_CLIENTS; i++) {
                 if (!s_clients[i].active || memcmp(s_clients[i].mac, ev->mac, 6) == 0) {
@@ -469,6 +526,8 @@ static void wifi_ip_event_handler(void *arg, esp_event_base_t event_base,
             xQueueSend(s_queue, &acl_msg, 0);
         } else if (event_id == WIFI_EVENT_AP_STADISCONNECTED) {
             wifi_event_ap_stadisconnected_t *ev = (wifi_event_ap_stadisconnected_t *)event_data;
+            ESP_LOGW(TAG, "AP STA left: %02X:%02X:%02X:%02X:%02X:%02X AID=%u reason=%u",
+                     ev->mac[0], ev->mac[1], ev->mac[2], ev->mac[3], ev->mac[4], ev->mac[5], ev->aid, ev->reason);
             xSemaphoreTake(s_mutex, portMAX_DELAY);
             for (int i = 0; i < WIFI_MGR_MAX_CLIENTS; i++) {
                 if (s_clients[i].active && memcmp(s_clients[i].mac, ev->mac, 6) == 0) {
@@ -853,8 +912,15 @@ static void wifi_mgr_task(void *arg)
         }
 
         case WM_MSG_CMD_APPLY_CONFIG: {
+            if (!msg.pending_cfg) {
+                app_job_update(msg.job_id, JOB_STATE_FAILED, 100, "Thieu du lieu cau hinh", NULL);
+                break;
+            }
             config_store_get(&s_backup_cfg);
-            s_candidate_cfg = msg.pending_cfg;
+            s_candidate_cfg = *msg.pending_cfg;
+            mbedtls_platform_zeroize(msg.pending_cfg, sizeof(app_config_t));
+            free(msg.pending_cfg);
+            msg.pending_cfg = NULL;
             strlcpy(s_apply_job_id, msg.job_id, sizeof(s_apply_job_id));
 
             if (msg.test_upstream && s_candidate_cfg.upstream_configured) {
@@ -931,6 +997,20 @@ static void wifi_mgr_task(void *arg)
             break;
         }
 
+        case WM_MSG_CMD_APPLY_PRO: {
+            app_config_t cfg;
+            config_store_get(&cfg);
+            apply_rf_settings(&cfg);
+            if (s_sta_connected && s_nat_active) {
+                enable_nat_for_upstream();
+                sync_portmap_rules(&cfg);
+            }
+            system_monitor_log("info", "Pro RF/DNS/Portmap settings applied (TX=%udBm, PS=%s)",
+                               (unsigned)cfg.wifi_tx_power_dbm, cfg.wifi_ps_disabled ? "NONE" : "MIN_MODEM");
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+            break;
+        }
+
         case WM_MSG_CMD_RESTART: {
             system_monitor_log("info", "Restarting Wi-Fi service...");
             disable_nat_if_active();
@@ -991,6 +1071,10 @@ esp_err_t wifi_manager_init(void)
     ESP_ERROR_CHECK(apply_ap_wifi_config(&cfg));
     ESP_ERROR_CHECK(configure_ap_netif_ip_and_dhcp(cfg.lan_ip, cfg.lan_mask, cfg.dhcp_start, cfg.dhcp_end, NULL));
     ESP_ERROR_CHECK(esp_wifi_start());
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_status.wifi_tx_power_dbm = cfg.wifi_tx_power_dbm;
+    s_status.wifi_ps_disabled = cfg.wifi_ps_disabled;
+    xSemaphoreGive(s_mutex);
 
     xTaskCreate(wifi_mgr_task, "wifi_mgr_task", 6144, NULL, 5, NULL);
 
@@ -1050,12 +1134,17 @@ esp_err_t wifi_manager_start_scan(const char *job_id)
 esp_err_t wifi_manager_start_apply_config(const char *job_id, const app_config_t *new_cfg, bool test_upstream)
 {
     if (!s_queue || !job_id || !new_cfg) return ESP_ERR_INVALID_ARG;
-    wm_msg_t msg = { .type = WM_MSG_CMD_APPLY_CONFIG, .test_upstream = test_upstream };
+    app_config_t *copy = malloc(sizeof(app_config_t));
+    if (!copy) return ESP_ERR_NO_MEM;
+    *copy = *new_cfg;
+    wm_msg_t msg = { .type = WM_MSG_CMD_APPLY_CONFIG, .pending_cfg = copy, .test_upstream = test_upstream };
     strlcpy(msg.job_id, job_id, sizeof(msg.job_id));
-    msg.pending_cfg = *new_cfg;
-    esp_err_t ret = (xQueueSend(s_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
-    mbedtls_platform_zeroize(&msg.pending_cfg, sizeof(msg.pending_cfg));
-    return ret;
+    if (xQueueSend(s_queue, &msg, pdMS_TO_TICKS(100)) != pdTRUE) {
+        mbedtls_platform_zeroize(copy, sizeof(app_config_t));
+        free(copy);
+        return ESP_ERR_TIMEOUT;
+    }
+    return ESP_OK;
 }
 
 esp_err_t wifi_manager_start_connect(const char *job_id)
@@ -1077,6 +1166,13 @@ esp_err_t wifi_manager_enforce_mac_acl(void)
 {
     if (!s_queue) return ESP_ERR_INVALID_STATE;
     wm_msg_t msg = { .type = WM_MSG_CMD_CHECK_MAC_ACL };
+    return (xQueueSend(s_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+esp_err_t wifi_manager_apply_pro_settings(void)
+{
+    if (!s_queue) return ESP_ERR_INVALID_STATE;
+    wm_msg_t msg = { .type = WM_MSG_CMD_APPLY_PRO };
     return (xQueueSend(s_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
 }
 

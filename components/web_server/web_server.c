@@ -370,6 +370,8 @@ static esp_err_t handle_status(httpd_req_t *req)
     cJSON_AddNumberToObject(dev, "uptime_seconds", si.uptime_seconds);
     cJSON_AddNumberToObject(dev, "heap_free", si.heap_free);
     cJSON_AddNumberToObject(dev, "psram_free", si.psram_free);
+    cJSON_AddNumberToObject(dev, "chip_temp_c", ((int)(si.chip_temp_c * 10.0f)) / 10.0);
+    cJSON_AddNumberToObject(dev, "tx_power_dbm", ws.wifi_tx_power_dbm);
 
     cJSON *up = cJSON_AddObjectToObject(root, "upstream");
     cJSON_AddStringToObject(up, "state", ws.sta_state);
@@ -1026,6 +1028,187 @@ static esp_err_t handle_sys_ota(httpd_req_t *req)
     return sret;
 }
 
+static esp_err_t handle_pro_settings_get(httpd_req_t *req)
+{
+    if (!require_auth(req, false)) return ESP_OK;
+    app_config_t cfg;
+    config_store_get(&cfg);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "custom_dns", cfg.custom_dns);
+    cJSON_AddNumberToObject(root, "wifi_tx_power_dbm", cfg.wifi_tx_power_dbm);
+    cJSON_AddBoolToObject(root, "wifi_ps_disabled", cfg.wifi_ps_disabled);
+    cJSON *arr = cJSON_AddArrayToObject(root, "portmaps");
+    for (uint8_t i = 0; i < cfg.portmap_count && i < CONFIG_MAX_PORTMAPS; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "proto", cfg.portmaps[i].proto == 17 ? "UDP" : "TCP");
+        cJSON_AddNumberToObject(it, "ext_port", cfg.portmaps[i].ext_port);
+        cJSON_AddStringToObject(it, "int_ip", cfg.portmaps[i].int_ip);
+        cJSON_AddNumberToObject(it, "int_port", cfg.portmaps[i].int_port);
+        cJSON_AddStringToObject(it, "desc", cfg.portmaps[i].desc);
+        cJSON_AddItemToArray(arr, it);
+    }
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    return send_json_obj(req, "200 OK", root);
+}
+
+static esp_err_t handle_pro_settings_put(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    char err[96] = {0};
+    cJSON *body = read_json_body(req, err, sizeof(err));
+    if (!body) return send_err(req, "400 Bad Request", err);
+
+    app_config_t cfg;
+    config_store_get(&cfg);
+
+    cJSON *dns_j = cJSON_GetObjectItem(body, "custom_dns");
+    if (cJSON_IsString(dns_j)) {
+        if (dns_j->valuestring[0] != '\0' && !config_validate_ipv4(dns_j->valuestring, NULL)) {
+            cJSON_Delete(body);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+            return send_err(req, "400 Bad Request", "Dia chi Custom DNS IPv4 khong hop le");
+        }
+        strlcpy(cfg.custom_dns, dns_j->valuestring, sizeof(cfg.custom_dns));
+    }
+
+    cJSON *tx_j = cJSON_GetObjectItem(body, "wifi_tx_power_dbm");
+    if (cJSON_IsNumber(tx_j)) {
+        int p = tx_j->valueint;
+        if (p < 8 || p > 20) {
+            cJSON_Delete(body);
+            mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+            return send_err(req, "400 Bad Request", "TX Power phai tu 8 den 20 dBm");
+        }
+        cfg.wifi_tx_power_dbm = (uint8_t)p;
+    }
+
+    cJSON *ps_j = cJSON_GetObjectItem(body, "wifi_ps_disabled");
+    if (cJSON_IsBool(ps_j)) {
+        cfg.wifi_ps_disabled = cJSON_IsTrue(ps_j);
+    }
+
+    cJSON *pms_j = cJSON_GetObjectItem(body, "portmaps");
+    if (cJSON_IsArray(pms_j)) {
+        cfg.portmap_count = 0;
+        cJSON *it = NULL;
+        cJSON_ArrayForEach(it, pms_j) {
+            if (cfg.portmap_count >= CONFIG_MAX_PORTMAPS) break;
+            cJSON *pr = cJSON_GetObjectItem(it, "proto");
+            cJSON *ep = cJSON_GetObjectItem(it, "ext_port");
+            cJSON *ip = cJSON_GetObjectItem(it, "int_ip");
+            cJSON *dp = cJSON_GetObjectItem(it, "int_port");
+            cJSON *ds = cJSON_GetObjectItem(it, "desc");
+            if (!cJSON_IsNumber(ep) || !cJSON_IsNumber(dp) || !cJSON_IsString(ip) ||
+                ep->valueint < 1 || ep->valueint > 65535 ||
+                dp->valueint < 1 || dp->valueint > 65535 ||
+                !config_validate_ipv4(ip->valuestring, NULL)) {
+                cJSON_Delete(body);
+                mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+                return send_err(req, "400 Bad Request", "Luat Port Forwarding khong hop le");
+            }
+            portmap_rule_t *r = &cfg.portmaps[cfg.portmap_count++];
+            memset(r, 0, sizeof(*r));
+            r->proto = (cJSON_IsString(pr) && strcasecmp(pr->valuestring, "UDP") == 0) ? 17 : 6;
+            r->ext_port = (uint16_t)ep->valueint;
+            strlcpy(r->int_ip, ip->valuestring, sizeof(r->int_ip));
+            r->int_port = (uint16_t)dp->valueint;
+            if (cJSON_IsString(ds)) strlcpy(r->desc, ds->valuestring, sizeof(r->desc));
+        }
+    }
+    cJSON_Delete(body);
+
+    esp_err_t ret = config_store_save(&cfg);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    if (ret != ESP_OK) return send_err(req, "500 Internal Server Error", "Loi luu cau hinh NVS");
+
+    wifi_manager_apply_pro_settings();
+    return send_json_str(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t handle_sys_backup(httpd_req_t *req)
+{
+    if (!require_auth(req, false)) return ESP_OK;
+    app_config_t cfg;
+    config_store_get(&cfg);
+
+    /* Non-secret configuration export ONLY (never exports passwords or hashes) */
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddNumberToObject(root, "schema_version", cfg.schema_version);
+    cJSON_AddStringToObject(root, "ap_ssid", cfg.ap_ssid);
+    cJSON_AddNumberToObject(root, "ap_max_clients", cfg.ap_max_clients);
+    cJSON_AddStringToObject(root, "lan_ip", cfg.lan_ip);
+    cJSON_AddStringToObject(root, "lan_mask", cfg.lan_mask);
+    cJSON_AddStringToObject(root, "dhcp_start", cfg.dhcp_start);
+    cJSON_AddStringToObject(root, "dhcp_end", cfg.dhcp_end);
+    cJSON_AddBoolToObject(root, "auto_reconnect", cfg.auto_reconnect);
+    cJSON_AddBoolToObject(root, "repeater_enabled", cfg.repeater_enabled);
+    cJSON_AddStringToObject(root, "custom_dns", cfg.custom_dns);
+    cJSON_AddNumberToObject(root, "wifi_tx_power_dbm", cfg.wifi_tx_power_dbm);
+    cJSON_AddBoolToObject(root, "wifi_ps_disabled", cfg.wifi_ps_disabled);
+    cJSON_AddNumberToObject(root, "mac_filter_mode", cfg.mac_filter_mode);
+    cJSON *macs = cJSON_AddArrayToObject(root, "macs");
+    for (uint8_t i = 0; i < cfg.mac_rule_count && i < CONFIG_MAX_MAC_RULES; i++) {
+        char m[18];
+        snprintf(m, sizeof(m), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 cfg.mac_rules[i][0], cfg.mac_rules[i][1], cfg.mac_rules[i][2],
+                 cfg.mac_rules[i][3], cfg.mac_rules[i][4], cfg.mac_rules[i][5]);
+        cJSON_AddItemToArray(macs, cJSON_CreateString(m));
+    }
+    cJSON *pms = cJSON_AddArrayToObject(root, "portmaps");
+    for (uint8_t i = 0; i < cfg.portmap_count && i < CONFIG_MAX_PORTMAPS; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "proto", cfg.portmaps[i].proto == 17 ? "UDP" : "TCP");
+        cJSON_AddNumberToObject(it, "ext_port", cfg.portmaps[i].ext_port);
+        cJSON_AddStringToObject(it, "int_ip", cfg.portmaps[i].int_ip);
+        cJSON_AddNumberToObject(it, "int_port", cfg.portmaps[i].int_port);
+        cJSON_AddStringToObject(it, "desc", cfg.portmaps[i].desc);
+        cJSON_AddItemToArray(pms, it);
+    }
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    return send_json_obj(req, "200 OK", root);
+}
+
+static esp_err_t handle_sys_restore(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    char err[128] = {0};
+    cJSON *body = read_json_body(req, err, sizeof(err));
+    if (!body) return send_err(req, "400 Bad Request", err);
+
+    app_config_t cfg;
+    config_store_get(&cfg);
+
+    cJSON *v;
+    if ((v = cJSON_GetObjectItem(body, "ap_ssid")) && cJSON_IsString(v) && config_validate_ssid(v->valuestring, false)) {
+        strlcpy(cfg.ap_ssid, v->valuestring, sizeof(cfg.ap_ssid));
+    }
+    if ((v = cJSON_GetObjectItem(body, "ap_max_clients")) && cJSON_IsNumber(v) && v->valueint >= 1 && v->valueint <= 8) {
+        cfg.ap_max_clients = (uint8_t)v->valueint;
+    }
+    if ((v = cJSON_GetObjectItem(body, "custom_dns")) && cJSON_IsString(v) &&
+        (v->valuestring[0] == '\0' || config_validate_ipv4(v->valuestring, NULL))) {
+        strlcpy(cfg.custom_dns, v->valuestring, sizeof(cfg.custom_dns));
+    }
+    if ((v = cJSON_GetObjectItem(body, "wifi_tx_power_dbm")) && cJSON_IsNumber(v) && v->valueint >= 8 && v->valueint <= 20) {
+        cfg.wifi_tx_power_dbm = (uint8_t)v->valueint;
+    }
+    if ((v = cJSON_GetObjectItem(body, "wifi_ps_disabled")) && cJSON_IsBool(v)) {
+        cfg.wifi_ps_disabled = cJSON_IsTrue(v);
+    }
+    if ((v = cJSON_GetObjectItem(body, "auto_reconnect")) && cJSON_IsBool(v)) {
+        cfg.auto_reconnect = cJSON_IsTrue(v);
+    }
+    cJSON_Delete(body);
+
+    esp_err_t ret = config_store_save(&cfg);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    if (ret != ESP_OK) return send_err(req, "500 Internal Server Error", "Loi khoi phuc cau hinh");
+    wifi_manager_apply_pro_settings();
+    system_monitor_log("info", "Restored non-secret config from JSON backup");
+    return send_json_str(req, "200 OK", "{\"ok\":true}");
+}
+
 static esp_err_t handle_sys_info(httpd_req_t *req)
 {
     if (!require_auth(req, false)) return ESP_OK;
@@ -1046,6 +1229,7 @@ static esp_err_t handle_sys_info(httpd_req_t *req)
     cJSON_AddNumberToObject(obj, "heap_free", si.heap_free);
     cJSON_AddNumberToObject(obj, "heap_min", si.heap_min);
     cJSON_AddNumberToObject(obj, "uptime_seconds", si.uptime_seconds);
+    cJSON_AddNumberToObject(obj, "chip_temp_c", ((int)(si.chip_temp_c * 10.0f)) / 10.0);
     cJSON_AddStringToObject(obj, "reset_reason", si.reset_reason);
     return send_json_obj(req, "200 OK", obj);
 }
@@ -1228,7 +1412,7 @@ esp_err_t web_server_start(void)
     for (int i = 0; i < MAX_WS_CLIENTS; i++) s_ws_fds[i] = -1;
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 38;
+    cfg.max_uri_handlers = 44;
     cfg.max_open_sockets = 12;
     cfg.stack_size = 8192;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
@@ -1267,6 +1451,8 @@ esp_err_t web_server_start(void)
         { .uri = "/api/v1/repeater/toggle",   .method = HTTP_POST, .handler = handle_repeater_toggle },
         { .uri = "/api/v1/repeater/profiles", .method = HTTP_GET,  .handler = handle_repeater_profiles_get },
         { .uri = "/api/v1/repeater/profiles", .method = HTTP_PUT,  .handler = handle_repeater_profiles_put },
+        { .uri = "/api/v1/pro/settings",      .method = HTTP_GET,  .handler = handle_pro_settings_get },
+        { .uri = "/api/v1/pro/settings",      .method = HTTP_PUT,  .handler = handle_pro_settings_put },
         { .uri = "/api/v1/repeater/restart",  .method = HTTP_POST, .handler = handle_repeater_restart },
 
         { .uri = "/api/v1/clients",           .method = HTTP_GET,  .handler = handle_clients },
@@ -1281,6 +1467,8 @@ esp_err_t web_server_start(void)
         { .uri = "/api/v1/system/info",       .method = HTTP_GET,  .handler = handle_sys_info },
         { .uri = "/api/v1/system/logs",       .method = HTTP_GET,  .handler = handle_sys_logs },
         { .uri = "/api/v1/system/ota",        .method = HTTP_POST, .handler = handle_sys_ota },
+        { .uri = "/api/v1/system/backup",     .method = HTTP_GET,  .handler = handle_sys_backup },
+        { .uri = "/api/v1/system/restore",    .method = HTTP_POST, .handler = handle_sys_restore },
         { .uri = "/api/v1/system/restart",    .method = HTTP_POST, .handler = handle_sys_restart },
         { .uri = "/api/v1/system/factory-reset", .method = HTTP_POST, .handler = handle_sys_factory_reset },
 

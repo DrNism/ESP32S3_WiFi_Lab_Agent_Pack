@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_sntp.h"
 #include "esp_ota_ops.h"
+#include "driver/temperature_sensor.h"
 
 static const char *TAG = "sysmon";
 
@@ -28,6 +29,7 @@ static uint32_t s_seq = 0;
 static sysmon_log_cb_t s_log_cb = NULL;
 static uint32_t s_flash_mb = 0;
 static bool s_sntp_started = false;
+static temperature_sensor_handle_t s_tsens = NULL;
 
 static bool is_time_synced(void)
 {
@@ -78,6 +80,10 @@ esp_err_t system_monitor_init(void)
     uint32_t flash_bytes = 0;
     if (esp_flash_get_size(NULL, &flash_bytes) == ESP_OK) {
         s_flash_mb = flash_bytes / (1024 * 1024);
+    }
+    temperature_sensor_config_t tcfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80);
+    if (temperature_sensor_install(&tcfg, &s_tsens) == ESP_OK) {
+        temperature_sensor_enable(s_tsens);
     }
     system_monitor_log("info", "System monitor initialized (Flash=%luMB, PSRAM=%uMB)",
                        (unsigned long)s_flash_mb,
@@ -169,6 +175,10 @@ void system_monitor_get_info(sysmon_info_t *out_info)
     out_info->heap_free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     out_info->heap_min = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     out_info->uptime_seconds = (uint32_t)(esp_timer_get_time() / 1000000ULL);
+    out_info->chip_temp_c = 0.0f;
+    if (s_tsens) {
+        temperature_sensor_get_celsius(s_tsens, &out_info->chip_temp_c);
+    }
     strlcpy(out_info->reset_reason, reset_reason_str(esp_reset_reason()), sizeof(out_info->reset_reason));
 }
 

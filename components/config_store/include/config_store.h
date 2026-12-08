@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define CONFIG_SCHEMA_VERSION 3
+#define CONFIG_SCHEMA_VERSION 4
 #define CONFIG_SSID_MAX_LEN   32
 #define CONFIG_PASS_MAX_LEN   64
 #define CONFIG_IP_STR_LEN     16
@@ -16,6 +16,15 @@ extern "C" {
 #define CONFIG_HASH_LEN       32
 #define CONFIG_MAX_PROFILES   3
 #define CONFIG_MAX_MAC_RULES  8
+#define CONFIG_MAX_PORTMAPS   8
+
+typedef struct {
+    uint8_t proto; /* 6 = TCP, 17 = UDP */
+    uint16_t ext_port;
+    char int_ip[CONFIG_IP_STR_LEN];
+    uint16_t int_port;
+    char desc[24];
+} portmap_rule_t;
 
 typedef enum {
     MAC_FILTER_DISABLED = 0,
@@ -64,6 +73,13 @@ typedef struct {
     uint8_t mac_filter_mode;
     uint8_t mac_rule_count;
     uint8_t mac_rules[CONFIG_MAX_MAC_RULES][6];
+
+    /* v4 pro networking & RF additions */
+    char custom_dns[CONFIG_IP_STR_LEN]; /* empty = auto ISP DNS */
+    uint8_t wifi_tx_power_dbm;          /* 8..20 dBm */
+    bool wifi_ps_disabled;              /* true = WIFI_PS_NONE (low latency) */
+    uint8_t portmap_count;
+    portmap_rule_t portmaps[CONFIG_MAX_PORTMAPS];
 } app_config_t;
 
 esp_err_t config_store_init(void);

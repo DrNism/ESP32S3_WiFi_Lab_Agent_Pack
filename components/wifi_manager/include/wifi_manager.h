@@ -55,10 +55,12 @@ typedef struct {
     bool subnet_auto_adjusted;
     uint8_t client_count;
 
-    /* NAT / Repeater */
+    /* NAT / Repeater / RF */
     bool repeater_enabled;
     bool nat_enabled;
     char nat_state[24]; /* inactive, starting, active, error */
+    uint8_t wifi_tx_power_dbm;
+    bool wifi_ps_disabled;
 } wifi_runtime_status_t;
 
 typedef struct {
@@ -76,6 +78,7 @@ esp_err_t wifi_manager_start_apply_config(const char *job_id, const app_config_t
 esp_err_t wifi_manager_start_connect(const char *job_id);
 esp_err_t wifi_manager_set_repeater_enabled(bool enabled);
 esp_err_t wifi_manager_enforce_mac_acl(void);
+esp_err_t wifi_manager_apply_pro_settings(void);
 esp_err_t wifi_manager_restart_service(void);
 
 /* Monitoring data */

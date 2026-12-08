@@ -6,6 +6,7 @@ let currentPage = 'dashboard';
 let statusTimer = null;
 let repeaterEnabled = true;
 let aclMacs = [];
+let portmaps = [];
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -143,6 +144,7 @@ async function refreshStatus() {
     const dev = s.device || {};
     $('d-uptime').textContent = 'Uptime: ' + fmtDur(dev.uptime_seconds);
     $('d-mem').textContent = 'Heap: ' + fmtBytes(dev.heap_free) + ' | PSRAM: ' + fmtBytes(dev.psram_free);
+    $('d-temp').textContent = 'Nhiệt độ chip: ' + (dev.chip_temp_c ? dev.chip_temp_c + ' °C' : '--') + ' | TX: ' + (dev.tx_power_dbm || 20) + ' dBm';
   } catch (_) {}
 }
 
@@ -360,6 +362,7 @@ async function loadSystemInfo() {
       ['Firmware', esc(i.firmware) + ' (' + esc(i.running_partition || '--') + ')'],
       ['ESP-IDF', esc(i.idf_version)],
       ['Giờ hệ thống (UTC+7)', esc(i.local_time || '--')],
+      ['Nhiệt độ chip ESP32-S3', (i.chip_temp_c ? esc(i.chip_temp_c) + ' °C' : '--')],
       ['Flash', esc(i.flash_mb) + ' MB'],
       ['PSRAM', fmtBytes(i.psram_free) + ' trống / ' + fmtBytes(i.psram_total)],
       ['Internal Heap', fmtBytes(i.heap_free) + ' trống (min ' + fmtBytes(i.heap_min) + ')'],
@@ -394,7 +397,7 @@ function switchPage(page) {
   document.querySelectorAll('.nav-item,.mnav-item').forEach(b => b.classList.toggle('active', b.getAttribute('data-page') === page));
   const titles = {dashboard:'Tổng quan',repeater:'Cấu hình Repeater',clients:'Thiết bị kết nối',analyzer:'Phân tích Wi-Fi',diagnostics:'Chẩn đoán mạng',system:'Hệ thống'};
   $('page-title').textContent = titles[page] || page;
-  if (page === 'repeater') { loadRepeaterConfig(); loadProfiles(); }
+  if (page === 'repeater') { loadRepeaterConfig(); loadProfiles(); loadProSettings(); }
   if (page === 'clients') { loadClients(); loadAcl(); }
   if (page === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
   if (page === 'system') { loadSystemInfo(); loadLogs(); }
@@ -402,7 +405,7 @@ function switchPage(page) {
 
 function refreshAll() {
   refreshStatus();
-  if (currentPage === 'repeater') { loadRepeaterConfig(); loadProfiles(); }
+  if (currentPage === 'repeater') { loadRepeaterConfig(); loadProfiles(); loadProSettings(); }
   if (currentPage === 'clients') { loadClients(); loadAcl(); }
   if (currentPage === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
   if (currentPage === 'system') { loadSystemInfo(); loadLogs(); }
@@ -609,6 +612,90 @@ $('form-ota').onsubmit = (e) => {
   };
   xhr.onerror = () => { btn.disabled = false; st.className = 'msg error'; st.textContent = 'Mất kết nối trong quá trình OTA'; };
   xhr.send(f);
+};
+
+function renderPortmaps() {
+  const b = $('pm-body');
+  if (!b) return;
+  b.innerHTML = portmaps.length ? portmaps.map((r, i) =>
+    '<tr><td>' + esc(r.proto) + '</td><td>' + esc(r.ext_port) + '</td><td>' + esc(r.int_ip) + '</td><td>' + esc(r.int_port) +
+    '</td><td>' + esc(r.desc || '') + '</td><td><button type="button" class="btn ghost rm-pm" data-idx="' + i + '">Xóa</button></td></tr>'
+  ).join('') : '<tr><td colspan="6" class="muted">Chưa có luật Port Forwarding nào.</td></tr>';
+  document.querySelectorAll('.rm-pm').forEach(btn => {
+    btn.onclick = () => { portmaps.splice(Number(btn.getAttribute('data-idx')), 1); renderPortmaps(); };
+  });
+}
+
+async function loadProSettings() {
+  try {
+    const d = await api('/pro/settings');
+    const dns = d.custom_dns || '';
+    const presets = ['', '1.1.1.1', '8.8.8.8', '94.140.14.14'];
+    if (presets.indexOf(dns) >= 0) {
+      $('pro-dns-preset').value = dns;
+      $('pro-dns-custom').value = dns;
+    } else {
+      $('pro-dns-preset').value = 'custom';
+      $('pro-dns-custom').value = dns;
+    }
+    $('pro-tx-power').value = String(d.wifi_tx_power_dbm || 20);
+    $('pro-ps-off').checked = !!d.wifi_ps_disabled;
+    portmaps = Array.isArray(d.portmaps) ? d.portmaps.slice() : [];
+    renderPortmaps();
+  } catch (_) {}
+}
+
+$('pro-dns-preset').onchange = () => {
+  const v = $('pro-dns-preset').value;
+  if (v !== 'custom') $('pro-dns-custom').value = v;
+};
+
+$('btn-pm-add').onclick = () => {
+  if (portmaps.length >= 8) { toast('Tối đa 8 luật Port Forwarding'); return; }
+  const ep = Number($('pm-ext').value), dp = Number($('pm-int').value), ip = $('pm-ip').value.trim();
+  if (!ep || !dp || !ip) { toast('Vui lòng nhập đầy đủ Cổng WAN, IP LAN và Cổng LAN'); return; }
+  portmaps.push({proto: $('pm-proto').value, ext_port: ep, int_ip: ip, int_port: dp, desc: $('pm-desc').value.trim()});
+  $('pm-ext').value = ''; $('pm-int').value = ''; $('pm-desc').value = '';
+  renderPortmaps();
+};
+
+$('btn-pro-save').onclick = async () => {
+  const preset = $('pro-dns-preset').value;
+  const dns = preset === 'custom' ? $('pro-dns-custom').value.trim() : preset;
+  try {
+    await api('/pro/settings', {method: 'PUT', body: JSON.stringify({
+      custom_dns: dns,
+      wifi_tx_power_dbm: Number($('pro-tx-power').value),
+      wifi_ps_disabled: $('pro-ps-off').checked,
+      portmaps: portmaps
+    })});
+    toast('Đã lưu & áp dụng cấu hình chuyên sâu');
+    setTimeout(refreshStatus, 1000);
+  } catch (e) { toast('Lỗi: ' + e.message); }
+};
+
+$('btn-cfg-backup').onclick = async () => {
+  try {
+    const d = await api('/system/backup');
+    const blob = new Blob([JSON.stringify(d, null, 2)], {type: 'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'esp32s3-wifilab-config-backup.json';
+    a.click();
+    toast('Đã tải xuống file sao lưu cấu hình');
+  } catch (e) { toast('Lỗi: ' + e.message); }
+};
+
+$('btn-cfg-restore').onclick = async () => {
+  const f = $('cfg-restore-file').files[0];
+  if (!f) { toast('Vui lòng chọn file .json'); return; }
+  try {
+    const txt = await f.text();
+    const obj = JSON.parse(txt);
+    await api('/system/restore', {method: 'POST', body: JSON.stringify(obj)});
+    toast('Đã khôi phục cấu hình thành công');
+    refreshAll();
+  } catch (e) { toast('Lỗi khôi phục: ' + e.message); }
 };
 
 $('form-chg-pass').onsubmit = async (e) => {

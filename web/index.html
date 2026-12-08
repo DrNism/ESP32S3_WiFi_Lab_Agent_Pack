@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>ESP32-S3 WiFi Lab — Quản trị</title>
-<link rel="stylesheet" href="/app.css?v=4">
+<link rel="stylesheet" href="/app.css?v=5">
 </head>
 <body>
 <div id="boot-loading" class="auth-wrap"><div class="auth-card"><h2>ESP32-S3 WiFi Lab</h2><p id="boot-msg" class="muted">Đang tải giao diện quản trị...</p></div></div>
@@ -104,6 +104,7 @@
           <div class="card-val"><span id="d-clients">0</span> thiết bị</div>
           <div class="card-meta" id="d-uptime">Uptime: --</div>
           <div class="card-meta" id="d-mem">Heap: -- | PSRAM: --</div>
+          <div class="card-meta" id="d-temp">Nhiệt độ chip: -- | TX: --</div>
         </div>
       </div>
       <div class="card">
@@ -221,6 +222,58 @@
             <button type="submit" class="btn primary full">Lưu mạng dự phòng</button>
           </div>
         </form>
+      </div>
+
+      <div class="card">
+        <h3>4. Tinh chỉnh chuyên sâu (Custom DNS, RF TX Power &amp; Port Forwarding)</h3>
+        <div class="grid form-grid">
+          <div>
+            <label for="pro-dns-preset">DNS cấp cho client SoftAP</label>
+            <select id="pro-dns-preset">
+              <option value="">Tự động theo router ISP</option>
+              <option value="1.1.1.1">Cloudflare (1.1.1.1)</option>
+              <option value="8.8.8.8">Google DNS (8.8.8.8)</option>
+              <option value="94.140.14.14">AdGuard DNS (94.140.14.14 — Chặn quảng cáo)</option>
+              <option value="custom">Tuỳ chỉnh IPv4...</option>
+            </select>
+          </div>
+          <div>
+            <label for="pro-dns-custom">Custom DNS IPv4 (nếu chọn Tuỳ chỉnh)</label>
+            <input id="pro-dns-custom" type="text" placeholder="Ví dụ: 9.9.9.9">
+          </div>
+          <div>
+            <label for="pro-tx-power">Công suất phát Wi-Fi TX Power (8–20 dBm)</label>
+            <select id="pro-tx-power">
+              <option value="20">20 dBm (Tối đa — Phủ sóng xa nhất)</option>
+              <option value="17">17 dBm (Cân bằng)</option>
+              <option value="14">14 dBm (Trung bình — Mát chip)</option>
+              <option value="11">11 dBm (Thấp — Phòng nhỏ)</option>
+              <option value="8">8 dBm (Tối thiểu — Tiết kiệm điện)</option>
+            </select>
+          </div>
+          <div class="check-wrap">
+            <label><input id="pro-ps-off" type="checkbox"> Tắt Wi-Fi Power Save (Giảm độ trễ / Ping thấp nhất)</label>
+          </div>
+        </div>
+
+        <h4 style="margin:14px 0 8px">Chuyển tiếp cổng IPv4 NAPT (Port Forwarding — tối đa 8 luật)</h4>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Giao thức</th><th>Cổng WAN</th><th>IP LAN đích</th><th>Cổng LAN</th><th>Mô tả</th><th>Xóa</th></tr></thead>
+            <tbody id="pm-body"><tr><td colspan="6" class="muted">Chưa có luật Port Forwarding nào.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="grid form-grid" style="margin-top:10px">
+          <div><label for="pm-proto">Giao thức</label><select id="pm-proto"><option value="TCP">TCP</option><option value="UDP">UDP</option></select></div>
+          <div><label for="pm-ext">Cổng WAN (1–65535)</label><input id="pm-ext" type="number" min="1" max="65535" placeholder="8080"></div>
+          <div><label for="pm-ip">IP LAN đích</label><input id="pm-ip" type="text" placeholder="192.168.50.100"></div>
+          <div><label for="pm-int">Cổng LAN (1–65535)</label><input id="pm-int" type="number" min="1" max="65535" placeholder="80"></div>
+          <div><label for="pm-desc">Mô tả</label><input id="pm-desc" type="text" maxlength="23" placeholder="Web / Camera"></div>
+          <div style="display:flex;align-items:flex-end"><button type="button" id="btn-pm-add" class="btn ghost full">+ Thêm luật</button></div>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btn-pro-save" class="btn primary">Lưu &amp; Áp dụng Cấu hình Chuyên sâu</button>
+        </div>
       </div>
     </section>
 
@@ -388,6 +441,15 @@
         </form>
       </div>
 
+      <div class="card">
+        <h3>Sao lưu &amp; Khôi phục cấu hình (JSON không chứa mật khẩu)</h3>
+        <div class="btn-row">
+          <button type="button" id="btn-cfg-backup" class="btn ghost">Tải xuống file Backup (.json)</button>
+          <input id="cfg-restore-file" type="file" accept=".json" style="max-width:260px">
+          <button type="button" id="btn-cfg-restore" class="btn primary">Khôi phục từ file</button>
+        </div>
+      </div>
+
       <div class="card danger-zone">
         <h3>Thao tác nguồn &amp; Khôi phục gốc</h3>
         <div class="btn-row">
@@ -413,6 +475,6 @@
   </nav>
 </div>
 
-<script src="/app.js?v=4"></script>
+<script src="/app.js?v=5"></script>
 </body>
 </html>

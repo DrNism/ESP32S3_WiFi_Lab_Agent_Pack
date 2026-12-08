@@ -44,6 +44,35 @@ typedef struct {
     bool repeater_enabled;
 } app_config_v2_t;
 
+typedef struct {
+    uint32_t schema_version;
+    bool provisioned;
+    uint8_t admin_salt[CONFIG_SALT_LEN];
+    uint8_t admin_hash[CONFIG_HASH_LEN];
+
+    bool upstream_configured;
+    char upstream_ssid[CONFIG_SSID_MAX_LEN + 1];
+    char upstream_pass[CONFIG_PASS_MAX_LEN + 1];
+
+    bool ap_enabled;
+    char ap_ssid[CONFIG_SSID_MAX_LEN + 1];
+    char ap_pass[CONFIG_PASS_MAX_LEN + 1];
+    uint8_t ap_max_clients;
+
+    char lan_ip[CONFIG_IP_STR_LEN];
+    char lan_mask[CONFIG_IP_STR_LEN];
+    char dhcp_start[CONFIG_IP_STR_LEN];
+    char dhcp_end[CONFIG_IP_STR_LEN];
+
+    bool auto_reconnect;
+    bool repeater_enabled;
+
+    wifi_backup_profile_t backup_profiles[CONFIG_MAX_PROFILES];
+    uint8_t mac_filter_mode;
+    uint8_t mac_rule_count;
+    uint8_t mac_rules[CONFIG_MAX_MAC_RULES][6];
+} app_config_v3_t;
+
 static void build_default_config(app_config_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
@@ -64,6 +93,10 @@ static void build_default_config(app_config_t *cfg)
     strlcpy(cfg->dhcp_end, DEFAULT_DHCP_END, sizeof(cfg->dhcp_end));
     cfg->auto_reconnect = true;
     cfg->repeater_enabled = true;
+    cfg->custom_dns[0] = '\0';
+    cfg->wifi_tx_power_dbm = 19;
+    cfg->wifi_ps_disabled = true;
+    cfg->portmap_count = 0;
 }
 
 static bool validate_loaded_config(const app_config_t *cfg)
@@ -81,6 +114,15 @@ static bool validate_loaded_config(const app_config_t *cfg)
         return false;
     }
     if (cfg->mac_filter_mode > MAC_FILTER_ALLOWLIST || cfg->mac_rule_count > CONFIG_MAX_MAC_RULES) {
+        return false;
+    }
+    if (cfg->wifi_tx_power_dbm < 8 || cfg->wifi_tx_power_dbm > 20) {
+        return false;
+    }
+    if (cfg->portmap_count > CONFIG_MAX_PORTMAPS) {
+        return false;
+    }
+    if (cfg->custom_dns[0] != '\0' && !config_validate_ipv4(cfg->custom_dns, NULL)) {
         return false;
     }
     char err[64];
@@ -132,6 +174,30 @@ esp_err_t config_store_init(void)
                 ESP_LOGW(TAG, "Stored v3 config invalid; using safe defaults");
             }
             mbedtls_platform_zeroize(&loaded, sizeof(loaded));
+        } else if (ret == ESP_OK && len == sizeof(app_config_v3_t)) {
+            app_config_v3_t old3;
+            memset(&old3, 0, sizeof(old3));
+            ret = nvs_get_blob(handle, NVS_KEY_BLOB, &old3, &len);
+            nvs_close(handle);
+            if (ret == ESP_OK && old3.schema_version == 3) {
+                app_config_t migrated;
+                memset(&migrated, 0, sizeof(migrated));
+                memcpy(&migrated, &old3, sizeof(app_config_v3_t));
+                migrated.schema_version = CONFIG_SCHEMA_VERSION;
+                migrated.custom_dns[0] = '\0';
+                migrated.wifi_tx_power_dbm = 20;
+                migrated.wifi_ps_disabled = false;
+                migrated.portmap_count = 0;
+                if (validate_loaded_config(&migrated)) {
+                    s_cfg = migrated;
+                    s_initialized = true;
+                    config_store_save(&s_cfg);
+                    ESP_LOGI(TAG, "Migrated NVS config schema v3 -> v%d cleanly (ap_ssid=%s)",
+                             CONFIG_SCHEMA_VERSION, s_cfg.ap_ssid);
+                }
+                mbedtls_platform_zeroize(&migrated, sizeof(migrated));
+            }
+            mbedtls_platform_zeroize(&old3, sizeof(old3));
         } else if (ret == ESP_OK && len == sizeof(app_config_v2_t)) {
             app_config_v2_t old;
             memset(&old, 0, sizeof(old));

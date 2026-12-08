@@ -36,6 +36,7 @@ typedef struct {
     uint32_t heap_free;
     uint32_t heap_min;
     uint32_t uptime_seconds;
+    float chip_temp_c;
     char reset_reason[32];
 } sysmon_info_t;
 
