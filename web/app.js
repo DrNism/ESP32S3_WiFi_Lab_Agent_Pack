@@ -88,9 +88,10 @@ function connectWS() {
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   ws = new WebSocket(proto + location.host + '/api/v1/ws');
-  ws.onopen = () => { $('ws-pill').textContent = 'WS: Đã kết nối'; };
+  ws.onopen = () => { $('ws-pill').textContent = 'WS: Đã kết nối'; const d = $('ws-dot'); if (d) d.className = 'dot ok'; };
   ws.onclose = () => {
     $('ws-pill').textContent = 'WS: Mất kết nối';
+    const d = $('ws-dot'); if (d) d.className = 'dot err';
     setTimeout(() => { if (!$('app-shell').classList.contains('hidden')) connectWS(); }, 4000);
   };
   ws.onmessage = (ev) => {
@@ -147,7 +148,19 @@ async function refreshStatus() {
     const dev = s.device || {};
     $('d-uptime').textContent = 'Uptime: ' + fmtDur(dev.uptime_seconds);
     $('d-mem').textContent = 'Heap: ' + fmtBytes(dev.heap_free) + ' | PSRAM: ' + fmtBytes(dev.psram_free);
-    $('d-temp').textContent = 'Nhiệt độ chip: ' + (dev.chip_temp_c ? dev.chip_temp_c + ' °C' : '--') + ' | TX: ' + (dev.tx_power_dbm || 20) + ' dBm';
+    $('d-temp').textContent = 'Nhiệt độ: ' + (dev.chip_temp_c ? dev.chip_temp_c + ' °C' : '--') + ' | TX: ' + (dev.tx_power_dbm || 20) + ' dBm';
+
+    /* Update Hero Topology Strip */
+    const setDot = (id, cls) => { const el = $(id); if (el) el.className = 'dot ' + cls; };
+    const inetOk = inet.state === 'reachable';
+    const staOk = up.state === 'connected';
+    setDot('topo-inet-dot', inetOk ? 'ok' : (staOk ? 'warn' : 'err'));
+    if ($('topo-inet-val')) $('topo-inet-val').textContent = inetOk ? (inet.last_check_ms + ' ms') : (staOk ? 'Đã nối' : 'Offline');
+    setDot('topo-sta-dot', staOk ? 'ok' : 'warn');
+    if ($('topo-sta-val')) $('topo-sta-val').textContent = staOk ? (up.rssi + ' dBm · C' + up.channel) : 'Chưa nối';
+    setDot('topo-nat-dot', natActive ? 'ok' : (!repeaterEnabled ? 'err' : 'warn'));
+    if ($('topo-nat-val')) $('topo-nat-val').textContent = natActive ? 'NAPT Bật' : (!repeaterEnabled ? 'Đã tắt' : 'Chờ');
+    if ($('topo-cl-val')) $('topo-cl-val').textContent = ((ap.clients !== undefined && ap.clients !== null) ? ap.clients : 0) + ' thiết bị';
   } catch (_) {}
 }
 
@@ -419,6 +432,16 @@ function refreshAll() {
 /* Event bindings */
 document.querySelectorAll('.nav-item,.mnav-item').forEach(b => {
   b.onclick = () => switchPage(b.getAttribute('data-page'));
+});
+document.querySelectorAll('.subtabs').forEach(bar => {
+  bar.querySelectorAll('.subtab').forEach(btn => {
+    btn.onclick = () => {
+      const target = btn.getAttribute('data-sub');
+      bar.querySelectorAll('.subtab').forEach(x => x.classList.toggle('active', x === btn));
+      const parent = bar.parentElement;
+      parent.querySelectorAll('.subpane').forEach(p => p.classList.toggle('active', p.id === 'sub-' + target));
+    };
+  });
 });
 $('btn-refresh').onclick = refreshAll;
 $('btn-cl-refresh').onclick = loadClients;
@@ -727,6 +750,7 @@ async function loadAdblock() {
     const pct = tot > 0 ? Math.round((blk / tot) * 100) : 0;
     $('ab-total').textContent = String(tot);
     $('ab-blocked').textContent = blk + ' (' + pct + '%)';
+    const bar = $('ab-bar'); if (bar) bar.style.width = Math.min(100, pct) + '%';
     $('ab-cache').textContent = String(d.cache_hits || 0);
     $('ab-rules').textContent = 'Luật tích hợp: ' + (d.builtin_rules || 0) + ' | PSRAM synced: ' + (d.synced_rules || 0);
     $('ab-enable').checked = !!d.enabled;

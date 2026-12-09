@@ -2,28 +2,29 @@
 <html lang="vi">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
 <title>ESP32-S3 WiFi Lab — Quản trị</title>
-<link rel="stylesheet" href="/app.css?v=7">
+<link rel="stylesheet" href="/app.css?v=8">
 </head>
 <body>
 <div id="boot-loading" class="auth-wrap"><div class="auth-card"><h2>ESP32-S3 WiFi Lab</h2><p id="boot-msg" class="muted">Đang tải giao diện quản trị...</p></div></div>
 <script>window.onerror=function(m,s,l){var e=document.getElementById('boot-msg');if(e)e.textContent='Lỗi JS: '+m+' (dòng '+l+')';};</script>
+
 <div id="auth-screen" class="auth-wrap hidden">
   <div class="auth-card">
-    <div class="brand-row">
-      <div class="brand-dot"></div>
+    <div class="brand-row" style="margin-bottom:14px">
+      <div class="brand-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></div>
       <div>
-        <h1>ESP32-S3 WiFi Lab</h1>
-        <p class="muted">Thiết bị Wi-Fi Repeater &amp; Chẩn đoán mạng nội bộ</p>
+        <h1 style="font-size:19px;margin:0">ESP32-S3 WiFi Lab</h1>
+        <p class="muted small" style="margin:0">NAT Repeater · Hybrid AdBlock · Chẩn đoán</p>
       </div>
     </div>
     <div class="notice warn">
-      <strong>Lưu ý bảo mật HTTP nội bộ:</strong> Giao diện chạy qua HTTP trên mạng SoftAP cục bộ (không mã hóa đầu cuối). Chỉ sử dụng trên mạng tin cậy và đổi mật khẩu mạnh ngay lần đầu.
+      <strong>HTTP nội bộ:</strong> Giao diện chạy trên SoftAP cục bộ (không mã hóa đầu cuối). Chỉ dùng trên mạng tin cậy.
     </div>
     <form id="setup-form" class="hidden">
       <h2>Thiết lập lần đầu</h2>
-      <p class="muted">Tạo mật khẩu quản trị viên (tối thiểu 12 ký tự) để bảo vệ trang cấu hình.</p>
+      <p class="muted small">Tạo mật khẩu quản trị viên (tối thiểu 12 ký tự).</p>
       <label for="setup-pass">Mật khẩu quản trị mới</label>
       <input id="setup-pass" type="password" minlength="12" maxlength="64" required autocomplete="new-password" placeholder="Tối thiểu 12 ký tự">
       <label for="setup-pass2">Nhập lại mật khẩu</label>
@@ -44,23 +45,23 @@
 <div id="app-shell" class="shell hidden">
   <aside class="sidebar">
     <div class="brand-row">
-      <div class="brand-dot"></div>
+      <div class="brand-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></div>
       <div>
-        <div class="brand-title">ESP32-S3 WiFi Lab</div>
+        <div class="brand-title">WiFi Lab S3</div>
         <div class="brand-sub" id="sb-state">Đang tải...</div>
       </div>
     </div>
     <nav class="nav-list" id="nav-list">
-      <button class="nav-item active" data-page="dashboard">Tổng quan</button>
-      <button class="nav-item" data-page="repeater">Cấu hình Repeater</button>
-      <button class="nav-item" data-page="clients">Thiết bị kết nối</button>
-      <button class="nav-item" data-page="adblock">Lọc quảng cáo</button>
-      <button class="nav-item" data-page="analyzer">Phân tích Wi-Fi</button>
-      <button class="nav-item" data-page="diagnostics">Chẩn đoán mạng</button>
-      <button class="nav-item" data-page="system">Hệ thống</button>
+      <button class="nav-item active" data-page="dashboard"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>Tổng quan</button>
+      <button class="nav-item" data-page="repeater"><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>Repeater</button>
+      <button class="nav-item" data-page="clients"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Thiết bị</button>
+      <button class="nav-item" data-page="adblock"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Lọc quảng cáo</button>
+      <button class="nav-item" data-page="analyzer"><svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Phân tích Wi-Fi</button>
+      <button class="nav-item" data-page="diagnostics"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Chẩn đoán</button>
+      <button class="nav-item" data-page="system"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>Hệ thống</button>
     </nav>
     <div class="sidebar-foot">
-      <div class="ws-pill" id="ws-pill">WS: Đang kết nối</div>
+      <div class="ws-pill"><span class="dot" id="ws-dot"></span><span id="ws-pill">WS: Đang kết nối</span></div>
       <button id="btn-logout" class="btn ghost full">Đăng xuất</button>
     </div>
   </aside>
@@ -70,266 +71,247 @@
       <h2 id="page-title">Tổng quan</h2>
       <div class="top-actions">
         <span class="pill" id="top-nat-pill">NAT: --</span>
-        <button id="btn-refresh" class="btn ghost">Làm mới</button>
+        <button id="btn-refresh" class="btn ghost sm">Làm mới</button>
       </div>
     </header>
-
-    <div class="notice warn compact">
-      HTTP cục bộ qua SoftAP — truy cập qua <strong>http://wifilab.local/</strong>, <strong>http://wifilab.lan/</strong> hoặc <strong>http://192.168.50.1/</strong>. Không sử dụng trên mạng không tin cậy.
-    </div>
 
     <div id="toast" class="toast hidden"></div>
 
     <!-- PAGE: DASHBOARD -->
     <section id="page-dashboard" class="page active">
+      <div class="topo-strip">
+        <div class="topo-node"><span class="dot" id="topo-inet-dot"></span><span class="topo-lbl">Internet</span><span class="topo-val" id="topo-inet-val">--</span></div>
+        <div class="topo-line"></div>
+        <div class="topo-node"><span class="dot" id="topo-sta-dot"></span><span class="topo-lbl">Upstream</span><span class="topo-val" id="topo-sta-val">--</span></div>
+        <div class="topo-line"></div>
+        <div class="topo-node"><span class="dot" id="topo-nat-dot"></span><span class="topo-lbl">ESP32 NAT</span><span class="topo-val" id="topo-nat-val">--</span></div>
+        <div class="topo-line"></div>
+        <div class="topo-node"><span class="dot ok"></span><span class="topo-lbl">SoftAP</span><span class="topo-val" id="topo-cl-val">0 thiết bị</span></div>
+      </div>
+
       <div class="grid cards">
         <div class="card">
-          <div class="card-label">Wi-Fi Upstream (WAN)</div>
+          <div class="card-label">Upstream (WAN)</div>
           <div class="card-val" id="d-up-state">--</div>
-          <div class="card-meta" id="d-up-meta">SSID: -- | RSSI: -- | Kênh: --</div>
+          <div class="card-meta" id="d-up-meta">SSID: -- | RSSI: --</div>
           <div class="card-meta" id="d-up-ip">IP: -- | GW: --</div>
         </div>
         <div class="card">
-          <div class="card-label">Repeater SoftAP (LAN)</div>
+          <div class="card-label">SoftAP (LAN)</div>
           <div class="card-val" id="d-ap-ssid">--</div>
-          <div class="card-meta" id="d-ap-ip">Gateway LAN: -- | Kênh: --</div>
-          <div class="card-meta" id="d-ap-dns">DNS cấp cho client: --</div>
+          <div class="card-meta" id="d-ap-ip">GW: -- | Kênh: --</div>
+          <div class="card-meta" id="d-ap-dns">DNS: --</div>
         </div>
         <div class="card">
-          <div class="card-label">IPv4 NAT / Forwarding</div>
+          <div class="card-label">IPv4 NAT</div>
           <div class="card-val" id="d-nat-state">--</div>
           <div class="card-meta" id="d-inet-state">Internet: --</div>
         </div>
         <div class="card">
-          <div class="card-label">Client &amp; Tài nguyên</div>
+          <div class="card-label">Thiết bị &amp; Chip</div>
           <div class="card-val"><span id="d-clients">0</span> thiết bị</div>
           <div class="card-meta" id="d-uptime">Uptime: --</div>
           <div class="card-meta" id="d-mem">Heap: -- | PSRAM: --</div>
-          <div class="card-meta" id="d-temp">Nhiệt độ chip: -- | TX: --</div>
+          <div class="card-meta" id="d-temp">Nhiệt độ: -- | TX: --</div>
         </div>
       </div>
-      <div class="card">
-        <h3>Trạng thái máy trạng thái (State Machine)</h3>
-        <div class="kv-row"><span>Trạng thái hiện tại:</span><strong id="d-app-state">--</strong></div>
-        <div class="kv-row"><span>Chuyển trạng thái gần nhất:</span><span id="d-app-reason">--</span></div>
-        <div class="kv-row"><span>Lỗi upstream gần nhất:</span><span id="d-up-err" class="muted">Không có</span></div>
+
+      <div class="card compact-pad">
+        <div class="kv-row"><span>Trạng thái hệ thống</span><strong id="d-app-state">--</strong></div>
+        <div class="kv-row"><span>Sự kiện gần nhất</span><span id="d-app-reason">--</span></div>
+        <div class="kv-row"><span>Lỗi upstream</span><span id="d-up-err" class="muted">Không có</span></div>
+      </div>
+
+      <div class="notice subtle">
+        Truy cập nội bộ: <strong>http://wifilab.local/</strong> · <strong>http://wifilab.lan/</strong> · <strong>http://192.168.50.1/</strong> (HTTP cục bộ trên SoftAP).
       </div>
     </section>
 
     <!-- PAGE: REPEATER SETUP -->
     <section id="page-repeater" class="page">
-      <div class="card">
-        <div class="row-between">
+      <div class="card compact-pad">
+        <div class="row-between" style="margin:0">
           <div>
-            <h3>Trạng thái Repeater: <span id="rep-en-badge" class="pill">--</span></h3>
-            <p class="muted small">Tắt Repeater sẽ ngắt kết nối Wi-Fi nguồn &amp; tắt NAT chuyển tiếp Internet, nhưng <strong>vẫn giữ SoftAP quản trị</strong> để bạn bật lại bất cứ lúc nào.</p>
+            <div style="font-weight:650">Trạng thái Repeater <span id="rep-en-badge" class="pill">--</span></div>
+            <div class="muted small">Tắt Repeater sẽ ngắt phát Internet nhưng vẫn giữ SoftAP quản trị.</div>
           </div>
-          <button id="btn-rep-toggle" class="btn warn-btn">Tắt Repeater</button>
+          <button id="btn-rep-toggle" class="btn warn-btn sm">Tắt Repeater</button>
         </div>
       </div>
 
-      <div class="notice info">
-        <strong>Lưu ý dùng chung radio 2.4 GHz:</strong> ESP32-S3 có một bộ thu phát Wi-Fi 2.4 GHz duy nhất. Khi STA kết nối router upstream, kênh của SoftAP sẽ tự động theo kênh của router upstream và không thể chọn kênh độc lập.
+      <div class="subtabs" data-group="rep">
+        <button type="button" class="subtab active" data-sub="rep-main">Kết nối &amp; Wi-Fi</button>
+        <button type="button" class="subtab" data-sub="rep-backup">Mạng dự phòng</button>
+        <button type="button" class="subtab" data-sub="rep-pro">Chuyên sâu (DNS/RF/NAT)</button>
       </div>
 
-      <div class="card">
-        <div class="row-between">
-          <h3>1. Quét &amp; Chọn Wi-Fi Upstream</h3>
-          <button id="btn-rep-scan" class="btn primary">Quét Wi-Fi 2.4 GHz</button>
+      <div id="sub-rep-main" class="subpane active">
+        <div class="notice info small">ESP32-S3 dùng chung 1 radio 2.4 GHz: kênh SoftAP sẽ tự động bám theo kênh router nguồn.</div>
+        <div class="card">
+          <div class="row-between">
+            <h3>Quét Wi-Fi 2.4 GHz</h3>
+            <button id="btn-rep-scan" class="btn primary sm">Quét ngay</button>
+          </div>
+          <div id="rep-scan-status" class="muted small" style="margin-bottom:8px"></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>SSID</th><th>Kênh</th><th>RSSI</th><th>Bảo mật</th><th>Chọn</th></tr></thead>
+              <tbody id="rep-scan-body"><tr><td colspan="5" class="muted">Nhấn "Quét ngay" để tìm mạng xung quanh.</td></tr></tbody>
+            </table>
+          </div>
         </div>
-        <div id="rep-scan-status" class="muted small"></div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>SSID</th><th>Kênh</th><th>RSSI</th><th>Bảo mật</th><th>Chọn</th></tr></thead>
-            <tbody id="rep-scan-body"><tr><td colspan="5" class="muted">Nhấn "Quét Wi-Fi 2.4 GHz" để tìm mạng xung quanh.</td></tr></tbody>
-          </table>
-        </div>
-      </div>
 
-      <form id="repeater-form" class="card">
-        <h3>2. Cấu hình Upstream, SoftAP &amp; LAN Subnet</h3>
-        <div class="grid form-grid">
-          <div>
-            <label for="f-up-ssid">SSID Upstream (hỗ trợ nhập tay SSID ẩn)</label>
-            <input id="f-up-ssid" type="text" maxlength="32" placeholder="Tên Wi-Fi nguồn">
+        <form id="repeater-form" class="card">
+          <h3>Cấu hình Upstream, SoftAP &amp; LAN</h3>
+          <div class="grid form-grid">
+            <div><label for="f-up-ssid">SSID Upstream (hỗ trợ SSID ẩn)</label><input id="f-up-ssid" type="text" maxlength="32" placeholder="Tên Wi-Fi nguồn"></div>
+            <div><label for="f-up-pass">Mật khẩu Upstream <span id="f-up-pass-badge" class="badge"></span></label><input id="f-up-pass" type="password" maxlength="64" placeholder="Để trống nếu giữ nguyên"></div>
+            <div><label for="f-ap-ssid">Tên SoftAP phát lại</label><input id="f-ap-ssid" type="text" minlength="1" maxlength="32" required></div>
+            <div><label for="f-ap-pass">Mật khẩu SoftAP (8–63 ký tự) <span id="f-ap-pass-badge" class="badge"></span></label><input id="f-ap-pass" type="password" maxlength="63" placeholder="Để trống nếu giữ nguyên"></div>
+            <div><label for="f-ap-max">Client tối đa (1–8)</label><input id="f-ap-max" type="number" min="1" max="8" value="4" required></div>
+            <div><label for="f-lan-ip">LAN Gateway IP</label><input id="f-lan-ip" type="text" required placeholder="192.168.50.1"></div>
+            <div><label for="f-lan-mask">Subnet Mask</label><input id="f-lan-mask" type="text" required placeholder="255.255.255.0"></div>
+            <div><label for="f-dhcp-start">DHCP bắt đầu</label><input id="f-dhcp-start" type="text" required placeholder="192.168.50.100"></div>
+            <div><label for="f-dhcp-end">DHCP kết thúc</label><input id="f-dhcp-end" type="text" required placeholder="192.168.50.180"></div>
+            <div class="check-wrap"><label><input id="f-auto-rec" type="checkbox" checked> Tự động kết nối lại upstream</label></div>
           </div>
-          <div>
-            <label for="f-up-pass">Mật khẩu Upstream <span id="f-up-pass-badge" class="badge"></span></label>
-            <input id="f-up-pass" type="password" maxlength="64" placeholder="Để trống nếu giữ nguyên mật khẩu cũ">
-          </div>
-          <div>
-            <label for="f-ap-ssid">Tên SoftAP phát lại (SSID)</label>
-            <input id="f-ap-ssid" type="text" minlength="1" maxlength="32" required>
-          </div>
-          <div>
-            <label for="f-ap-pass">Mật khẩu SoftAP (8–63 ký tự) <span id="f-ap-pass-badge" class="badge"></span></label>
-            <input id="f-ap-pass" type="password" maxlength="63" placeholder="Để trống nếu giữ nguyên mật khẩu cũ">
-          </div>
-          <div>
-            <label for="f-ap-max">Số client tối đa (1–8)</label>
-            <input id="f-ap-max" type="number" min="1" max="8" value="4" required>
-          </div>
-          <div>
-            <label for="f-lan-ip">LAN Gateway IP (RFC1918)</label>
-            <input id="f-lan-ip" type="text" required placeholder="192.168.50.1">
-          </div>
-          <div>
-            <label for="f-lan-mask">Subnet Mask</label>
-            <input id="f-lan-mask" type="text" required placeholder="255.255.255.0">
-          </div>
-          <div>
-            <label for="f-dhcp-start">DHCP Pool bắt đầu</label>
-            <input id="f-dhcp-start" type="text" required placeholder="192.168.50.100">
-          </div>
-          <div>
-            <label for="f-dhcp-end">DHCP Pool kết thúc</label>
-            <input id="f-dhcp-end" type="text" required placeholder="192.168.50.180">
-          </div>
-          <div class="check-wrap">
-            <label><input id="f-auto-rec" type="checkbox" checked> Tự động kết nối lại upstream (Auto Reconnect)</label>
-          </div>
-        </div>
-        <div id="rep-job-box" class="msg info hidden"></div>
-        <div class="btn-row">
-          <button type="submit" id="btn-rep-save" class="btn primary">Kiểm thử &amp; Áp dụng (Test &amp; Apply)</button>
-          <button type="button" id="btn-rep-connect" class="btn ghost">Kết nối lại Upstream</button>
-          <button type="button" id="btn-rep-restart" class="btn ghost">Khởi động lại dịch vụ Wi-Fi</button>
-        </div>
-      </form>
-
-      <div class="card">
-        <h3>3. Wi-Fi nguồn dự phòng (Tự động chuyển khi mất mạng chính)</h3>
-        <p class="muted small">Lưu tối đa 3 mạng dự phòng. Nếu mạng chính mất kết nối sau 3 lần thử, ESP32 sẽ tự chuyển sang mạng dự phòng.</p>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Slot</th><th>SSID dự phòng</th><th>Mật khẩu</th><th>Thao tác</th></tr></thead>
-            <tbody id="prof-body"><tr><td colspan="4" class="muted">Chưa có mạng dự phòng nào.</td></tr></tbody>
-          </table>
-        </div>
-        <form id="form-profile" class="grid form-grid" style="margin-top:12px">
-          <div>
-            <label for="pf-slot">Slot (0–2)</label>
-            <select id="pf-slot"><option value="0">Slot 1</option><option value="1">Slot 2</option><option value="2">Slot 3</option></select>
-          </div>
-          <div>
-            <label for="pf-ssid">SSID dự phòng</label>
-            <input id="pf-ssid" type="text" maxlength="32" required placeholder="Tên Wi-Fi dự phòng">
-          </div>
-          <div>
-            <label for="pf-pass">Mật khẩu (8–63 ký tự)</label>
-            <input id="pf-pass" type="password" maxlength="63" placeholder="Mật khẩu Wi-Fi dự phòng">
-          </div>
-          <div style="display:flex;align-items:flex-end">
-            <button type="submit" class="btn primary full">Lưu mạng dự phòng</button>
+          <div id="rep-job-box" class="msg info hidden"></div>
+          <div class="btn-row">
+            <button type="submit" id="btn-rep-save" class="btn primary">Kiểm thử &amp; Áp dụng</button>
+            <button type="button" id="btn-rep-connect" class="btn ghost">Nối lại Upstream</button>
+            <button type="button" id="btn-rep-restart" class="btn ghost">Khởi động lại Wi-Fi</button>
           </div>
         </form>
       </div>
 
-      <div class="card">
-        <h3>4. Tinh chỉnh chuyên sâu (Custom DNS, RF TX Power &amp; Port Forwarding)</h3>
-        <div class="grid form-grid">
-          <div>
-            <label for="pro-dns-preset">DNS cấp cho client SoftAP</label>
-            <select id="pro-dns-preset">
-              <option value="">Tự động theo router ISP</option>
-              <option value="1.1.1.1">Cloudflare (1.1.1.1)</option>
-              <option value="8.8.8.8">Google DNS (8.8.8.8)</option>
-              <option value="94.140.14.14">AdGuard DNS (94.140.14.14 — Chặn quảng cáo)</option>
-              <option value="custom">Tuỳ chỉnh IPv4...</option>
-            </select>
+      <div id="sub-rep-backup" class="subpane">
+        <div class="card">
+          <h3>Wi-Fi nguồn dự phòng (Auto Failover)</h3>
+          <p class="muted small">Lưu tối đa 3 mạng phụ. Nếu mạng chính mất sau 3 lần thử, ESP32 sẽ tự động chuyển sang mạng dự phòng.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Slot</th><th>SSID dự phòng</th><th>Mật khẩu</th><th>Thao tác</th></tr></thead>
+              <tbody id="prof-body"><tr><td colspan="4" class="muted">Chưa có mạng dự phòng nào.</td></tr></tbody>
+            </table>
           </div>
-          <div>
-            <label for="pro-dns-custom">Custom DNS IPv4 (nếu chọn Tuỳ chỉnh)</label>
-            <input id="pro-dns-custom" type="text" placeholder="Ví dụ: 9.9.9.9">
-          </div>
-          <div>
-            <label for="pro-tx-power">Công suất phát Wi-Fi TX Power (8–20 dBm)</label>
-            <select id="pro-tx-power">
-              <option value="20">20 dBm (Tối đa — Phủ sóng xa nhất)</option>
-              <option value="17">17 dBm (Cân bằng)</option>
-              <option value="14">14 dBm (Trung bình — Mát chip)</option>
-              <option value="11">11 dBm (Thấp — Phòng nhỏ)</option>
-              <option value="8">8 dBm (Tối thiểu — Tiết kiệm điện)</option>
-            </select>
-          </div>
-          <div class="check-wrap">
-            <label><input id="pro-ps-off" type="checkbox"> Tắt Wi-Fi Power Save (Giảm độ trễ / Ping thấp nhất)</label>
-          </div>
+          <form id="form-profile" class="grid form-grid" style="margin-top:12px">
+            <div><label for="pf-slot">Slot</label><select id="pf-slot"><option value="0">Slot 1</option><option value="1">Slot 2</option><option value="2">Slot 3</option></select></div>
+            <div><label for="pf-ssid">SSID dự phòng</label><input id="pf-ssid" type="text" maxlength="32" required placeholder="Tên Wi-Fi phụ"></div>
+            <div><label for="pf-pass">Mật khẩu (8–63 ký tự)</label><input id="pf-pass" type="password" maxlength="63" placeholder="Mật khẩu Wi-Fi phụ"></div>
+            <div style="display:flex;align-items:flex-end"><button type="submit" class="btn primary full">Lưu mạng dự phòng</button></div>
+          </form>
         </div>
+      </div>
 
-        <h4 style="margin:14px 0 8px">Chuyển tiếp cổng IPv4 NAPT (Port Forwarding — tối đa 8 luật)</h4>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Giao thức</th><th>Cổng WAN</th><th>IP LAN đích</th><th>Cổng LAN</th><th>Mô tả</th><th>Xóa</th></tr></thead>
-            <tbody id="pm-body"><tr><td colspan="6" class="muted">Chưa có luật Port Forwarding nào.</td></tr></tbody>
-          </table>
-        </div>
-        <div class="grid form-grid" style="margin-top:10px">
-          <div><label for="pm-proto">Giao thức</label><select id="pm-proto"><option value="TCP">TCP</option><option value="UDP">UDP</option></select></div>
-          <div><label for="pm-ext">Cổng WAN (1–65535)</label><input id="pm-ext" type="number" min="1" max="65535" placeholder="8080"></div>
-          <div><label for="pm-ip">IP LAN đích</label><input id="pm-ip" type="text" placeholder="192.168.50.100"></div>
-          <div><label for="pm-int">Cổng LAN (1–65535)</label><input id="pm-int" type="number" min="1" max="65535" placeholder="80"></div>
-          <div><label for="pm-desc">Mô tả</label><input id="pm-desc" type="text" maxlength="23" placeholder="Web / Camera"></div>
-          <div style="display:flex;align-items:flex-end"><button type="button" id="btn-pm-add" class="btn ghost full">+ Thêm luật</button></div>
-        </div>
-        <div class="btn-row">
-          <button type="button" id="btn-pro-save" class="btn primary">Lưu &amp; Áp dụng Cấu hình Chuyên sâu</button>
+      <div id="sub-rep-pro" class="subpane">
+        <div class="card">
+          <h3>Custom DNS &amp; Tinh chỉnh RF</h3>
+          <div class="grid form-grid">
+            <div>
+              <label for="pro-dns-preset">Upstream DNS</label>
+              <select id="pro-dns-preset">
+                <option value="">Tự động (ISP / AdGuard Hybrid)</option>
+                <option value="1.1.1.1">Cloudflare (1.1.1.1)</option>
+                <option value="8.8.8.8">Google DNS (8.8.8.8)</option>
+                <option value="94.140.14.14">AdGuard DNS (94.140.14.14)</option>
+                <option value="custom">Tuỳ chỉnh IPv4...</option>
+              </select>
+            </div>
+            <div><label for="pro-dns-custom">Custom DNS IPv4</label><input id="pro-dns-custom" type="text" placeholder="Ví dụ: 9.9.9.9"></div>
+            <div>
+              <label for="pro-tx-power">Công suất phát TX Power</label>
+              <select id="pro-tx-power">
+                <option value="20">20 dBm (Tối đa)</option>
+                <option value="17">17 dBm (Cân bằng)</option>
+                <option value="14">14 dBm (Mát chip)</option>
+                <option value="11">11 dBm (Phòng nhỏ)</option>
+                <option value="8">8 dBm (Tiết kiệm điện)</option>
+              </select>
+            </div>
+            <div class="check-wrap"><label><input id="pro-ps-off" type="checkbox"> Tắt Wi-Fi Power Save (Ping thấp nhất)</label></div>
+          </div>
+          <hr>
+          <h4>IPv4 NAPT Port Forwarding (tối đa 8 luật)</h4>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Loại</th><th>WAN Port</th><th>IP LAN</th><th>LAN Port</th><th>Mô tả</th><th>Xóa</th></tr></thead>
+              <tbody id="pm-body"><tr><td colspan="6" class="muted">Chưa có luật nào.</td></tr></tbody>
+            </table>
+          </div>
+          <div class="grid form-grid" style="margin-top:8px">
+            <div><label for="pm-proto">Giao thức</label><select id="pm-proto"><option value="TCP">TCP</option><option value="UDP">UDP</option></select></div>
+            <div><label for="pm-ext">Cổng WAN</label><input id="pm-ext" type="number" min="1" max="65535" placeholder="8080"></div>
+            <div><label for="pm-ip">IP LAN đích</label><input id="pm-ip" type="text" placeholder="192.168.50.100"></div>
+            <div><label for="pm-int">Cổng LAN</label><input id="pm-int" type="number" min="1" max="65535" placeholder="80"></div>
+            <div><label for="pm-desc">Mô tả</label><input id="pm-desc" type="text" maxlength="23" placeholder="Web / Cam"></div>
+            <div style="display:flex;align-items:flex-end"><button type="button" id="btn-pm-add" class="btn ghost full">+ Thêm luật</button></div>
+          </div>
+          <div class="btn-row"><button type="button" id="btn-pro-save" class="btn primary">Lưu &amp; Áp dụng Chuyên sâu</button></div>
         </div>
       </div>
     </section>
 
     <!-- PAGE: CLIENTS -->
     <section id="page-clients" class="page">
-      <div class="card">
-        <div class="row-between">
-          <h3>Thiết bị đang kết nối SoftAP (<span id="cl-count">0</span>)</h3>
-          <button id="btn-cl-refresh" class="btn ghost">Cập nhật</button>
-        </div>
-        <p class="muted small">Chỉ hiển thị thông tin thật từ Wi-Fi driver và bảng thuê DHCP (không hiển thị hostname nếu chưa thu thập được; không hỗ trợ ngắt kết nối/deauth trong bản MVP).</p>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>MAC</th><th>AID</th><th>IP được cấp (DHCP)</th><th>Thời gian kết nối</th><th>ACL</th></tr></thead>
-            <tbody id="cl-body"><tr><td colspan="5" class="muted">Chưa có thiết bị nào kết nối.</td></tr></tbody>
-          </table>
+      <div class="subtabs" data-group="cl">
+        <button type="button" class="subtab active" data-sub="cl-now">Đang kết nối (<span id="cl-count">0</span>)</button>
+        <button type="button" class="subtab" data-sub="cl-acl">Kiểm soát MAC</button>
+        <button type="button" class="subtab" data-sub="cl-hist">Lịch sử &amp; Cảnh báo</button>
+      </div>
+
+      <div id="sub-cl-now" class="subpane active">
+        <div class="card">
+          <div class="row-between">
+            <h3>Thiết bị đang kết nối SoftAP</h3>
+            <button id="btn-cl-refresh" class="btn ghost sm">Cập nhật</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>MAC</th><th>AID</th><th>IP DHCP</th><th>Thời gian</th><th>ACL</th></tr></thead>
+              <tbody id="cl-body"><tr><td colspan="5" class="muted">Chưa có thiết bị nào kết nối.</td></tr></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
-      <div class="card">
-        <h3>Kiểm soát truy cập MAC trên SoftAP (Allowlist / Blocklist)</h3>
-        <p class="muted small">Chỉ áp dụng cho thiết bị kết nối vào chính SoftAP của ESP32. Tối đa 8 địa chỉ MAC.</p>
-        <div class="grid form-grid">
-          <div>
-            <label for="acl-mode">Chế độ lọc MAC</label>
-            <select id="acl-mode">
-              <option value="disabled">Tắt (Cho phép mọi thiết bị có mật khẩu)</option>
-              <option value="blocklist">Blocklist (Chặn các MAC trong danh sách)</option>
-              <option value="allowlist">Allowlist (Chỉ cho phép MAC trong danh sách)</option>
-            </select>
-          </div>
-          <div>
-            <label for="acl-new-mac">Thêm địa chỉ MAC (AA:BB:CC:DD:EE:FF)</label>
-            <div class="btn-row" style="margin-top:0">
-              <input id="acl-new-mac" type="text" placeholder="AA:BB:CC:DD:EE:FF" style="flex:1">
-              <button type="button" id="btn-acl-add" class="btn ghost">Thêm</button>
+      <div id="sub-cl-acl" class="subpane">
+        <div class="card">
+          <h3>Kiểm soát truy cập MAC (Allowlist / Blocklist)</h3>
+          <p class="muted small">Áp dụng trực tiếp cho thiết bị nối vào SoftAP của ESP32 (tối đa 8 MAC).</p>
+          <div class="grid form-grid">
+            <div>
+              <label for="acl-mode">Chế độ lọc MAC</label>
+              <select id="acl-mode">
+                <option value="disabled">Tắt (Cho phép mọi thiết bị)</option>
+                <option value="blocklist">Blocklist (Chặn MAC trong danh sách)</option>
+                <option value="allowlist">Allowlist (Chỉ cho phép MAC trong danh sách)</option>
+              </select>
+            </div>
+            <div>
+              <label for="acl-new-mac">Thêm MAC (AA:BB:CC:DD:EE:FF)</label>
+              <div class="btn-row" style="margin-top:0">
+                <input id="acl-new-mac" type="text" placeholder="AA:BB:CC:DD:EE:FF" style="flex:1">
+                <button type="button" id="btn-acl-add" class="btn ghost">Thêm</button>
+              </div>
             </div>
           </div>
-        </div>
-        <div id="acl-list" style="margin-top:10px"></div>
-        <div class="btn-row">
-          <button type="button" id="btn-acl-save" class="btn primary">Lưu &amp; Áp dụng MAC ACL</button>
+          <div id="acl-list" style="margin-top:10px"></div>
+          <div class="btn-row"><button type="button" id="btn-acl-save" class="btn primary">Lưu &amp; Áp dụng MAC ACL</button></div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="row-between">
-          <h3>Lịch sử thiết bị &amp; Cảnh báo MAC mới</h3>
-          <button type="button" id="btn-cl-ack" class="btn ghost">Đánh dấu đã xem</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>MAC</th><th>Số lần kết nối</th><th>Lần cuối (uptime)</th><th>Trạng thái</th></tr></thead>
-            <tbody id="cl-hist-body"><tr><td colspan="4" class="muted">Chưa có lịch sử thiết bị.</td></tr></tbody>
-          </table>
+      <div id="sub-cl-hist" class="subpane">
+        <div class="card">
+          <div class="row-between">
+            <h3>Lịch sử thiết bị &amp; Cảnh báo MAC mới</h3>
+            <button type="button" id="btn-cl-ack" class="btn ghost sm">Đánh dấu đã xem</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>MAC</th><th>Số lần</th><th>Lần cuối</th><th>Trạng thái</th></tr></thead>
+              <tbody id="cl-hist-body"><tr><td colspan="4" class="muted">Chưa có lịch sử thiết bị.</td></tr></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -338,107 +320,111 @@
     <section id="page-adblock" class="page">
       <div class="grid cards">
         <div class="card">
-          <div class="card-label">Trạng thái lọc quảng cáo</div>
+          <div class="card-label">Trạng thái</div>
           <div class="card-val" id="ab-state">--</div>
-          <div class="card-meta" id="ab-upstream">Upstream DNS: --</div>
+          <div class="card-meta" id="ab-upstream">Upstream: --</div>
         </div>
         <div class="card">
-          <div class="card-label">Tổng truy vấn DNS</div>
+          <div class="card-label">Truy vấn DNS</div>
           <div class="card-val" id="ab-total">0</div>
-          <div class="card-meta" id="ab-rules">Luật tích hợp: --</div>
+          <div class="card-meta" id="ab-rules">Luật: --</div>
         </div>
         <div class="card">
-          <div class="card-label">Quảng cáo đã chặn</div>
+          <div class="card-label">Đã chặn</div>
           <div class="card-val" id="ab-blocked">0 (0%)</div>
-          <div class="card-meta">Trả về 0.0.0.0 / NXDOMAIN (&lt;1 ms)</div>
+          <div class="bar-track"><div id="ab-bar" class="bar-fill ok" style="width:0%"></div></div>
         </div>
         <div class="card">
-          <div class="card-label">DNS Cache Hit (PSRAM)</div>
+          <div class="card-label">Cache Hit (PSRAM)</div>
           <div class="card-val" id="ab-cache">0</div>
-          <div class="card-meta">Tăng tốc truy cập tên miền lặp lại</div>
+          <div class="card-meta">Phản hồi &lt;1 ms</div>
         </div>
       </div>
 
-      <div class="card">
-        <h3>Cấu hình Lọc Quảng Cáo Hybrid (Mini Pi-hole)</h3>
-        <div class="grid form-grid">
-          <div class="check-wrap"><label><input id="ab-enable" type="checkbox" checked> Bật Local DNS AdBlocker (cấp 192.168.50.1 làm DNS qua DHCP)</label></div>
-          <div class="check-wrap"><label><input id="ab-hybrid" type="checkbox" checked> Chế độ Hybrid: Chuyển tiếp truy vấn sạch ra AdGuard DNS (94.140.14.14)</label></div>
-        </div>
-        <div class="grid form-grid" style="margin-top:12px">
-          <div>
-            <label for="ab-add-bl">Chặn thêm tên miền (Blocklist, tối đa 16)</label>
-            <div class="btn-row" style="margin-top:0">
-              <input id="ab-add-bl" type="text" placeholder="vd: ads.example.com" style="flex:1">
-              <button type="button" id="btn-ab-add-bl" class="btn ghost">Thêm</button>
+      <div class="subtabs" data-group="ab">
+        <button type="button" class="subtab active" data-sub="ab-cfg">Cấu hình &amp; Luật</button>
+        <button type="button" class="subtab" data-sub="ab-sync">Đồng bộ PSRAM (15k)</button>
+        <button type="button" class="subtab" data-sub="ab-log">Vừa bị chặn</button>
+      </div>
+
+      <div id="sub-ab-cfg" class="subpane active">
+        <div class="card">
+          <h3>Lọc Quảng Cáo Hybrid (Mini Pi-hole)</h3>
+          <div class="grid form-grid">
+            <div class="check-wrap"><label><input id="ab-enable" type="checkbox" checked> Bật Local DNS AdBlocker (cấp 192.168.50.1)</label></div>
+            <div class="check-wrap"><label><input id="ab-hybrid" type="checkbox" checked> Hybrid: chuyển tiếp AdGuard DNS (94.140.14.14)</label></div>
+          </div>
+          <div class="grid form-grid" style="margin-top:10px">
+            <div>
+              <label for="ab-add-bl">Chặn thêm (Blocklist, tối đa 16)</label>
+              <div class="btn-row" style="margin-top:0">
+                <input id="ab-add-bl" type="text" placeholder="vd: ads.example.com" style="flex:1">
+                <button type="button" id="btn-ab-add-bl" class="btn ghost">Thêm</button>
+              </div>
+              <div id="ab-bl-list" style="margin-top:8px"></div>
             </div>
-            <div id="ab-bl-list" style="margin-top:8px"></div>
-          </div>
-          <div>
-            <label for="ab-add-al">Ngoại lệ bỏ chặn (Whitelist, tối đa 12)</label>
-            <div class="btn-row" style="margin-top:0">
-              <input id="ab-add-al" type="text" placeholder="vd: analytics.my-site.com" style="flex:1">
-              <button type="button" id="btn-ab-add-al" class="btn ghost">Thêm</button>
+            <div>
+              <label for="ab-add-al">Ngoại lệ (Whitelist, tối đa 12)</label>
+              <div class="btn-row" style="margin-top:0">
+                <input id="ab-add-al" type="text" placeholder="vd: ok.example.com" style="flex:1">
+                <button type="button" id="btn-ab-add-al" class="btn ghost">Thêm</button>
+              </div>
+              <div id="ab-al-list" style="margin-top:8px"></div>
             </div>
-            <div id="ab-al-list" style="margin-top:8px"></div>
           </div>
-        </div>
-        <div class="btn-row">
-          <button type="button" id="btn-ab-save" class="btn primary">Lưu &amp; Áp dụng AdBlock</button>
-          <button type="button" id="btn-ab-reset" class="btn ghost">Xóa thống kê</button>
+          <div class="btn-row">
+            <button type="button" id="btn-ab-save" class="btn primary">Lưu &amp; Áp dụng AdBlock</button>
+            <button type="button" id="btn-ab-reset" class="btn ghost">Xóa thống kê</button>
+          </div>
         </div>
       </div>
 
-      <div class="card">
-        <h3>Đồng bộ danh sách chặn lớn vào 8 MB PSRAM (tối đa 15.000 tên miền)</h3>
-        <p class="muted small">Tải trực tiếp danh sách mở từ Internet vào PSRAM (tìm kiếm nhị phân &lt;0.1 ms, tự động giải phóng sau mỗi lần reboot).</p>
-        <div class="grid form-grid">
-          <div>
-            <label for="ab-sync-preset">Chọn nguồn danh sách mở</label>
-            <select id="ab-sync-preset">
-              <option value="https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt">HaGeZi Light (Nhẹ, cân bằng)</option>
-              <option value="https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts">StevenBlack Unified Hosts (Phổ biến)</option>
-              <option value="https://small.oisd.nl/domainswild2">OISD Small (Ít chặn nhầm)</option>
-              <option value="custom">URL tuỳ chỉnh...</option>
-            </select>
+      <div id="sub-ab-sync" class="subpane">
+        <div class="card">
+          <h3>Đồng bộ danh sách lớn vào 8 MB PSRAM</h3>
+          <p class="muted small">Tải tối đa 15.000 tên miền từ nguồn mở vào PSRAM (tra cứu nhị phân O(log N) &lt;0.1 ms).</p>
+          <div class="grid form-grid">
+            <div>
+              <label for="ab-sync-preset">Nguồn danh sách mở</label>
+              <select id="ab-sync-preset">
+                <option value="https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt">HaGeZi Light (Nhẹ, cân bằng)</option>
+                <option value="https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts">StevenBlack Hosts (Phổ biến)</option>
+                <option value="https://small.oisd.nl/domainswild2">OISD Small (Ít chặn nhầm)</option>
+                <option value="custom">URL tuỳ chỉnh...</option>
+              </select>
+            </div>
+            <div><label for="ab-sync-url">URL danh sách (HTTPS)</label><input id="ab-sync-url" type="url" value="https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt" maxlength="150"></div>
           </div>
-          <div>
-            <label for="ab-sync-url">URL danh sách (HTTPS)</label>
-            <input id="ab-sync-url" type="url" value="https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt" maxlength="150">
-          </div>
-        </div>
-        <div id="ab-sync-msg" class="msg info hidden"></div>
-        <div class="btn-row">
-          <button type="button" id="btn-ab-sync" class="btn primary">Tải &amp; Đồng bộ vào PSRAM ngay</button>
+          <div id="ab-sync-msg" class="msg info hidden"></div>
+          <div class="btn-row"><button type="button" id="btn-ab-sync" class="btn primary">Tải &amp; Đồng bộ vào PSRAM</button></div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="row-between">
-          <h3>Tên miền vừa bị chặn gần nhất</h3>
-          <button type="button" id="btn-ab-refresh" class="btn ghost">Cập nhật</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Tên miền bị chặn</th><th>Mốc uptime</th></tr></thead>
-            <tbody id="ab-rec-body"><tr><td colspan="2" class="muted">Chưa có tên miền nào bị chặn.</td></tr></tbody>
-          </table>
+      <div id="sub-ab-log" class="subpane">
+        <div class="card">
+          <div class="row-between">
+            <h3>Tên miền vừa bị chặn gần nhất</h3>
+            <button type="button" id="btn-ab-refresh" class="btn ghost sm">Cập nhật</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Tên miền bị chặn</th><th>Mốc uptime</th></tr></thead>
+              <tbody id="ab-rec-body"><tr><td colspan="2" class="muted">Chưa có tên miền nào bị chặn.</td></tr></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- PAGE: WI-FI ANALYZER -->
     <section id="page-analyzer" class="page">
-      <div class="notice info">
-        Quét Wi-Fi 2.4 GHz có thể làm gián đoạn nhẹ lưu lượng Wi-Fi trong 1–2 giây. Công cụ chỉ đọc metadata beacon hợp pháp, không hỗ trợ monitor mode/raw packet capture.
-      </div>
       <div class="card">
         <div class="row-between">
           <h3>Phân bố kênh 2.4 GHz (Kênh 1–13)</h3>
-          <button id="btn-an-scan" class="btn primary">Quét phân tích</button>
+          <button id="btn-an-scan" class="btn primary sm">Quét phân tích</button>
         </div>
-        <div id="an-meta" class="muted small">Chưa có dữ liệu quét.</div>
-        <div id="an-rec" class="msg info hidden"></div>
+        <div id="an-meta" class="muted small" style="margin-bottom:8px">Chưa có dữ liệu quét.</div>
+        <div id="an-rec" class="msg info hidden" style="margin-bottom:8px"></div>
         <div id="ch-chart" class="chart-box"></div>
       </div>
       <div class="card">
@@ -449,7 +435,7 @@
         <h3>Danh sách điểm phát sóng (AP)</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>SSID</th><th>BSSID</th><th>Kênh</th><th>RSSI (dBm)</th><th>Bảo mật</th></tr></thead>
+            <thead><tr><th>SSID</th><th>BSSID</th><th>Kênh</th><th>RSSI</th><th>Bảo mật</th></tr></thead>
             <tbody id="an-body"><tr><td colspan="5" class="muted">Chưa có dữ liệu.</td></tr></tbody>
           </table>
         </div>
@@ -465,137 +451,143 @@
           <input id="dg-ping-host" type="text" value="8.8.8.8" required maxlength="128">
           <label for="dg-ping-cnt">Số gói (1–10)</label>
           <input id="dg-ping-cnt" type="number" min="1" max="10" value="4" required>
-          <button type="submit" class="btn primary">Chạy Ping</button>
+          <button type="submit" class="btn primary full">Chạy Ping</button>
           <pre id="out-ping" class="code-out">Chưa chạy.</pre>
         </form>
 
         <form id="form-dns" class="card">
-          <h3>Phân giải tên miền (DNS)</h3>
+          <h3>Phân giải DNS</h3>
           <label for="dg-dns-host">Hostname</label>
           <input id="dg-dns-host" type="text" value="example.com" required maxlength="128">
-          <button type="submit" class="btn primary">Kiểm tra DNS</button>
+          <button type="submit" class="btn primary full">Kiểm tra DNS</button>
           <pre id="out-dns" class="code-out">Chưa chạy.</pre>
         </form>
 
         <form id="form-http" class="card">
           <h3>Kiểm tra HTTP/HTTPS</h3>
-          <label for="dg-http-url">URL (http:// hoặc https://)</label>
+          <label for="dg-http-url">URL</label>
           <input id="dg-http-url" type="url" value="https://example.com" required maxlength="150">
-          <label for="dg-http-to">Timeout (ms, 1000–10000)</label>
+          <label for="dg-http-to">Timeout (ms)</label>
           <input id="dg-http-to" type="number" min="1000" max="10000" value="5000" required>
-          <button type="submit" class="btn primary">Kiểm tra HTTP/HTTPS</button>
+          <button type="submit" class="btn primary full">Kiểm tra HTTP/HTTPS</button>
           <pre id="out-http" class="code-out">Chưa chạy.</pre>
         </form>
 
         <form id="form-speed" class="card">
-          <h3>Đo tốc độ tải xuống (Speed Test)</h3>
-          <label for="dg-spd-url">URL file kiểm thử (tối đa 2 MB)</label>
+          <h3>Đo tốc độ (Speed Test)</h3>
+          <label for="dg-spd-url">URL kiểm thử (tối đa 2 MB)</label>
           <input id="dg-spd-url" type="url" value="http://speed.cloudflare.com/__down?bytes=1000000" required maxlength="150">
-          <label for="dg-spd-to">Timeout (ms, 2000–15000)</label>
+          <label for="dg-spd-to">Timeout (ms)</label>
           <input id="dg-spd-to" type="number" min="2000" max="15000" value="8000" required>
-          <button type="submit" class="btn primary">Chạy đo tốc độ</button>
+          <button type="submit" class="btn primary full">Chạy đo tốc độ</button>
           <pre id="out-speed" class="code-out">Chưa chạy.</pre>
         </form>
       </div>
-      <div class="card">
-        <div class="row-between">
-          <div>
-            <h3>Xuất báo cáo chẩn đoán &amp; nhật ký</h3>
-            <p class="muted small">Tải xuống file JSON gồm trạng thái mạng, thông số phần cứng, client và 100 dòng nhật ký gần nhất.</p>
-          </div>
-          <button type="button" id="btn-export-report" class="btn primary">Tải xuống báo cáo (JSON)</button>
+      <div class="card compact-pad">
+        <div class="row-between" style="margin:0">
+          <div><strong>Xuất báo cáo chẩn đoán</strong><div class="muted small">Trạng thái mạng, thông số chip, client và 100 dòng log.</div></div>
+          <button type="button" id="btn-export-report" class="btn ghost sm">Tải JSON</button>
         </div>
       </div>
     </section>
 
     <!-- PAGE: SYSTEM -->
     <section id="page-system" class="page">
-      <div class="grid form-grid">
+      <div class="subtabs" data-group="sys">
+        <button type="button" class="subtab active" data-sub="sys-info">Thông số &amp; Log</button>
+        <button type="button" class="subtab" data-sub="sys-sched">Lịch trình &amp; Backup</button>
+        <button type="button" class="subtab" data-sub="sys-ota">Cập nhật OTA</button>
+        <button type="button" class="subtab" data-sub="sys-sec">Bảo mật &amp; Nguồn</button>
+      </div>
+
+      <div id="sub-sys-info" class="subpane active">
         <div class="card">
           <h3>Thông tin phần cứng &amp; Firmware</h3>
           <div id="sys-info-box" class="kv-list"></div>
         </div>
+        <div class="card">
+          <div class="row-between">
+            <h3>Nhật ký hệ thống (Ring Buffer)</h3>
+            <button id="btn-logs-refresh" class="btn ghost sm">Tải lại</button>
+          </div>
+          <pre id="sys-logs" class="code-out tall"></pre>
+        </div>
+      </div>
+
+      <div id="sub-sys-sched" class="subpane">
+        <div class="card">
+          <h3>Hẹn giờ Repeater &amp; Bảo trì (NTP UTC+7)</h3>
+          <p class="muted small">Trong giờ ngủ, Repeater tạm ngắt phát Internet nhưng vẫn giữ SoftAP quản trị.</p>
+          <div class="grid form-grid">
+            <div class="check-wrap"><label><input id="sc-enable" type="checkbox"> Tạm ngắt Repeater ban đêm</label></div>
+            <div><label for="sc-off">Giờ tắt (0–23h)</label><input id="sc-off" type="number" min="0" max="23" value="23"></div>
+            <div><label for="sc-on">Giờ bật lại (0–23h)</label><input id="sc-on" type="number" min="0" max="23" value="6"></div>
+            <div class="check-wrap"><label><input id="sc-rb-en" type="checkbox"> Tự khởi động lại mỗi ngày</label></div>
+            <div><label for="sc-rb-hr">Giờ khởi động lại (0–23h)</label><input id="sc-rb-hr" type="number" min="0" max="23" value="4"></div>
+          </div>
+          <div class="btn-row"><button type="button" id="btn-sc-save" class="btn primary">Lưu lịch trình</button></div>
+        </div>
+        <div class="card">
+          <h3>Sao lưu &amp; Khôi phục cấu hình (JSON)</h3>
+          <p class="muted small">Chỉ xuất cấu hình mạng/AdBlock/ACL (không bao gồm mật khẩu).</p>
+          <div class="btn-row">
+            <button type="button" id="btn-cfg-backup" class="btn ghost">Tải xuống Backup (.json)</button>
+            <input id="cfg-restore-file" type="file" accept=".json" style="max-width:240px">
+            <button type="button" id="btn-cfg-restore" class="btn primary">Khôi phục</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="sub-sys-ota" class="subpane">
+        <div class="card">
+          <h3>Cập nhật Firmware qua Web (OTA + SHA-256 &amp; Rollback)</h3>
+          <p class="muted small">Ghi vào phân vùng OTA dự phòng, đối chiếu SHA-256 và tự động rollback nếu firmware mới lỗi khởi động.</p>
+          <form id="form-ota">
+            <label for="ota-file">Chọn file firmware (.bin)</label>
+            <input id="ota-file" type="file" accept=".bin" required>
+            <label for="ota-sha">SHA-256 kỳ vọng (tuỳ chọn, 64 ký tự hex)</label>
+            <input id="ota-sha" type="text" maxlength="64" placeholder="Để trống nếu bỏ qua">
+            <div id="ota-status" class="msg info hidden"></div>
+            <div class="btn-row"><button type="submit" id="btn-ota-upload" class="btn primary">Tải lên &amp; Cập nhật OTA</button></div>
+          </form>
+        </div>
+      </div>
+
+      <div id="sub-sys-sec" class="subpane">
         <form id="form-chg-pass" class="card">
           <h3>Đổi mật khẩu quản trị</h3>
           <label for="cp-old">Mật khẩu hiện tại</label>
           <input id="cp-old" type="password" required maxlength="64">
           <label for="cp-new">Mật khẩu mới (tối thiểu 12 ký tự)</label>
           <input id="cp-new" type="password" required minlength="12" maxlength="64">
-          <button type="submit" class="btn primary">Cập nhật mật khẩu</button>
+          <button type="submit" class="btn primary full">Cập nhật mật khẩu</button>
         </form>
-      </div>
 
-      <div class="card">
-        <div class="row-between">
-          <h3>Nhật ký hệ thống (Ring Buffer)</h3>
-          <button id="btn-logs-refresh" class="btn ghost">Tải lại log</button>
-        </div>
-        <pre id="sys-logs" class="code-out tall"></pre>
-      </div>
-
-      <div class="card">
-        <h3>Cập nhật Firmware qua Web (Web OTA + SHA-256 &amp; Rollback)</h3>
-        <p class="muted small">Tải lên file <code>esp32s3_wifi_lab.bin</code>. Hệ thống ghi vào phân vùng OTA dự phòng, kiểm tra mã băm SHA-256 và tự động rollback về bản cũ nếu firmware mới lỗi khởi động.</p>
-        <form id="form-ota">
-          <label for="ota-file">Chọn file firmware (.bin)</label>
-          <input id="ota-file" type="file" accept=".bin" required>
-          <label for="ota-sha">SHA-256 kỳ vọng (tuỳ chọn, 64 ký tự hex)</label>
-          <input id="ota-sha" type="text" maxlength="64" placeholder="Để trống nếu bỏ qua đối chiếu thủ công">
-          <div id="ota-status" class="msg info hidden"></div>
+        <div class="card danger-zone">
+          <h3>Nguồn &amp; Khôi phục cài đặt gốc</h3>
+          <div class="btn-row"><button id="btn-sys-reboot" class="btn warn-btn">Khởi động lại ESP32-S3</button></div>
+          <hr>
+          <p class="muted small">Nhập chính xác <code>RESET-WIFILAB</code> để xóa toàn bộ cấu hình NVS và quay về chế độ ban đầu:</p>
           <div class="btn-row">
-            <button type="submit" id="btn-ota-upload" class="btn primary">Tải lên &amp; Cập nhật OTA</button>
+            <input id="f-reset-confirm" type="text" placeholder="Nhập RESET-WIFILAB" style="max-width:240px">
+            <button id="btn-sys-reset" class="btn danger">Factory Reset</button>
           </div>
-        </form>
-      </div>
-
-      <div class="card">
-        <h3>Hẹn giờ bật/tắt Repeater &amp; Tự khởi động lại (Theo giờ NTP UTC+7)</h3>
-        <p class="muted small">Cần đồng bộ giờ NTP (tự động khi có Internet). Trong khung giờ ngủ, Repeater tạm ngắt phát Internet nhưng vẫn giữ SoftAP quản trị.</p>
-        <div class="grid form-grid">
-          <div class="check-wrap"><label><input id="sc-enable" type="checkbox"> Bật lịch tạm ngắt Repeater ban đêm</label></div>
-          <div><label for="sc-off">Giờ tắt (0–23h)</label><input id="sc-off" type="number" min="0" max="23" value="23"></div>
-          <div><label for="sc-on">Giờ bật lại (0–23h)</label><input id="sc-on" type="number" min="0" max="23" value="6"></div>
-          <div class="check-wrap"><label><input id="sc-rb-en" type="checkbox"> Tự khởi động lại bảo trì mỗi ngày</label></div>
-          <div><label for="sc-rb-hr">Giờ tự khởi động lại (0–23h)</label><input id="sc-rb-hr" type="number" min="0" max="23" value="4"></div>
-        </div>
-        <div class="btn-row"><button type="button" id="btn-sc-save" class="btn primary">Lưu lịch trình</button></div>
-      </div>
-
-      <div class="card">
-        <h3>Sao lưu &amp; Khôi phục cấu hình (JSON không chứa mật khẩu)</h3>
-        <div class="btn-row">
-          <button type="button" id="btn-cfg-backup" class="btn ghost">Tải xuống file Backup (.json)</button>
-          <input id="cfg-restore-file" type="file" accept=".json" style="max-width:260px">
-          <button type="button" id="btn-cfg-restore" class="btn primary">Khôi phục từ file</button>
-        </div>
-      </div>
-
-      <div class="card danger-zone">
-        <h3>Thao tác nguồn &amp; Khôi phục gốc</h3>
-        <div class="btn-row">
-          <button id="btn-sys-reboot" class="btn warn-btn">Khởi động lại ESP32-S3</button>
-        </div>
-        <hr>
-        <p class="muted small">Factory Reset sẽ xóa toàn bộ cấu hình Wi-Fi và mật khẩu quản trị trong NVS, đưa thiết bị về chế độ thiết lập ban đầu. Nhập chính xác <code>RESET-WIFILAB</code> để xác nhận:</p>
-        <div class="btn-row">
-          <input id="f-reset-confirm" type="text" placeholder="Nhập RESET-WIFILAB">
-          <button id="btn-sys-reset" class="btn danger">Khôi phục cài đặt gốc</button>
         </div>
       </div>
     </section>
   </main>
 
   <nav class="mobile-nav" id="mobile-nav">
-    <button class="mnav-item active" data-page="dashboard">Tổng quan</button>
-    <button class="mnav-item" data-page="repeater">Repeater</button>
-    <button class="mnav-item" data-page="clients">Clients</button>
-    <button class="mnav-item" data-page="adblock">AdBlock</button>
-    <button class="mnav-item" data-page="analyzer">Wi-Fi</button>
-    <button class="mnav-item" data-page="diagnostics">Chẩn đoán</button>
-    <button class="mnav-item" data-page="system">Hệ thống</button>
+    <button class="mnav-item active" data-page="dashboard"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span>Tổng quan</span></button>
+    <button class="mnav-item" data-page="repeater"><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg><span>Repeater</span></button>
+    <button class="mnav-item" data-page="clients"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg><span>Thiết bị</span></button>
+    <button class="mnav-item" data-page="adblock"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>AdBlock</span></button>
+    <button class="mnav-item" data-page="analyzer"><svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>Wi-Fi</span></button>
+    <button class="mnav-item" data-page="diagnostics"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span>Chẩn đoán</span></button>
+    <button class="mnav-item" data-page="system"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg><span>Hệ thống</span></button>
   </nav>
 </div>
 
-<script src="/app.js?v=7"></script>
+<script src="/app.js?v=8"></script>
 </body>
 </html>
