@@ -9,7 +9,9 @@
 extern "C" {
 #endif
 
-#define ADBLOCK_RECENT_MAX 20
+#define ADBLOCK_RECENT_MAX    20
+#define ADBLOCK_QLOG_MAX      40
+#define ADBLOCK_TOP_MAX       12
 
 typedef struct {
     char domain[64];
@@ -17,9 +19,23 @@ typedef struct {
 } adblock_recent_t;
 
 typedef struct {
+    char client_ip[16];
+    char domain[64];
+    char action[10]; /* allowed, blocked, cached */
+    uint32_t uptime_s;
+} adblock_qlog_entry_t;
+
+typedef struct {
+    char domain[64];
+    uint32_t count;
+    bool blocked;
+} adblock_top_domain_t;
+
+typedef struct {
     bool running;
     bool enabled;
     bool hybrid_adguard;
+    bool persisted_spiffs;
     char upstream_dns[16];
     uint32_t total_queries;
     uint32_t blocked_queries;
@@ -28,6 +44,10 @@ typedef struct {
     uint32_t synced_rules;
     size_t recent_count;
     adblock_recent_t recent[ADBLOCK_RECENT_MAX];
+    size_t qlog_count;
+    adblock_qlog_entry_t qlog[ADBLOCK_QLOG_MAX];
+    size_t top_count;
+    adblock_top_domain_t top[ADBLOCK_TOP_MAX];
 } adblock_stats_t;
 
 esp_err_t dns_adblock_init(void);

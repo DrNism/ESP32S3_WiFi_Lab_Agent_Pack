@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
 <title>ESP32-S3 WiFi Lab — Quản trị</title>
-<link rel="stylesheet" href="/app.css?v=8">
+<link rel="stylesheet" href="/app.css?v=9">
 </head>
 <body>
 <div id="boot-loading" class="auth-wrap"><div class="auth-card"><h2>ESP32-S3 WiFi Lab</h2><p id="boot-msg" class="muted">Đang tải giao diện quản trị...</p></div></div>
@@ -143,6 +143,7 @@
         <button type="button" class="subtab active" data-sub="rep-main">Kết nối &amp; Wi-Fi</button>
         <button type="button" class="subtab" data-sub="rep-backup">Mạng dự phòng</button>
         <button type="button" class="subtab" data-sub="rep-pro">Chuyên sâu (DNS/RF/NAT)</button>
+        <button type="button" class="subtab" data-sub="rep-qr">Chia sẻ QR</button>
       </div>
 
       <div id="sub-rep-main" class="subpane active">
@@ -249,6 +250,19 @@
           <div class="btn-row"><button type="button" id="btn-pro-save" class="btn primary">Lưu &amp; Áp dụng Chuyên sâu</button></div>
         </div>
       </div>
+
+      <div id="sub-rep-qr" class="subpane">
+        <div class="card">
+          <h3>Mã QR chia sẻ Wi-Fi SoftAP (Offline 100%)</h3>
+          <p class="muted small">Nhập mật khẩu SoftAP ngay trên trình duyệt để tạo mã QR (mật khẩu không bao giờ bị lộ qua API GET). Quét bằng camera iPhone/Android để kết nối nhanh.</p>
+          <div class="grid form-grid">
+            <div><label for="qr-ssid">Tên Wi-Fi (SSID)</label><input id="qr-ssid" type="text" maxlength="32"></div>
+            <div><label for="qr-pass">Mật khẩu SoftAP</label><input id="qr-pass" type="password" maxlength="63" placeholder="Nhập mật khẩu SoftAP hiện tại"></div>
+          </div>
+          <div class="btn-row"><button type="button" id="btn-qr-gen" class="btn primary">Tạo mã QR Wi-Fi</button></div>
+          <div id="qr-box" style="margin-top:14px;display:flex;justify-content:center"></div>
+        </div>
+      </div>
     </section>
 
     <!-- PAGE: CLIENTS -->
@@ -343,8 +357,8 @@
 
       <div class="subtabs" data-group="ab">
         <button type="button" class="subtab active" data-sub="ab-cfg">Cấu hình &amp; Luật</button>
-        <button type="button" class="subtab" data-sub="ab-sync">Đồng bộ PSRAM (15k)</button>
-        <button type="button" class="subtab" data-sub="ab-log">Vừa bị chặn</button>
+        <button type="button" class="subtab" data-sub="ab-sync">Đồng bộ Flash/PSRAM</button>
+        <button type="button" class="subtab" data-sub="ab-log">Nhật ký &amp; Top tên miền</button>
       </div>
 
       <div id="sub-ab-cfg" class="subpane active">
@@ -381,8 +395,8 @@
 
       <div id="sub-ab-sync" class="subpane">
         <div class="card">
-          <h3>Đồng bộ danh sách lớn vào 8 MB PSRAM</h3>
-          <p class="muted small">Tải tối đa 15.000 tên miền từ nguồn mở vào PSRAM (tra cứu nhị phân O(log N) &lt;0.1 ms).</p>
+          <h3>Đồng bộ danh sách lớn vào PSRAM &amp; Flash SPIFFS</h3>
+          <p class="muted small">Tải tối đa 15.000 tên miền từ nguồn mở vào PSRAM và <strong>lưu bền vững xuống Flash SPIFFS (/storage)</strong> để tự nạp lại sau mỗi lần mất điện. <span id="ab-spiffs-badge" class="pill">--</span></p>
           <div class="grid form-grid">
             <div>
               <label for="ab-sync-preset">Nguồn danh sách mở</label>
@@ -401,11 +415,32 @@
       </div>
 
       <div id="sub-ab-log" class="subpane">
+        <div class="notice subtle">
+          Hiển thị <strong>tên miền DNS</strong> mà các thiết bị trong SoftAP đã truy vấn (giống Pi-hole). Không đọc đường dẫn chi tiết hay nội dung HTTPS mã hóa.
+        </div>
         <div class="card">
           <div class="row-between">
-            <h3>Tên miền vừa bị chặn gần nhất</h3>
+            <h3>Top tên miền truy cập nhiều nhất</h3>
             <button type="button" id="btn-ab-refresh" class="btn ghost sm">Cập nhật</button>
           </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Tên miền / Link</th><th>Lượt</th><th>Trạng thái</th></tr></thead>
+              <tbody id="ab-top-body"><tr><td colspan="3" class="muted">Chưa có dữ liệu truy vấn.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Nhật ký truy vấn DNS gần nhất (40 truy vấn)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>IP thiết bị</th><th>Tên miền / Link</th><th>Kết quả</th><th>Uptime</th></tr></thead>
+              <tbody id="ab-qlog-body"><tr><td colspan="4" class="muted">Chưa có truy vấn nào.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Tên miền quảng cáo vừa bị chặn</h3>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Tên miền bị chặn</th><th>Mốc uptime</th></tr></thead>
@@ -444,6 +479,14 @@
 
     <!-- PAGE: DIAGNOSTICS -->
     <section id="page-diagnostics" class="page">
+      <div class="card">
+        <div class="row-between">
+          <h3>Giám sát độ trễ Internet (60 mẫu · 30s/lần)</h3>
+          <span class="pill ok" id="lat-uptime-pill">Uptime: --%</span>
+        </div>
+        <div id="lat-chart" class="chart-box"></div>
+      </div>
+
       <div class="grid form-grid">
         <form id="form-ping" class="card">
           <h3>ICMP Ping</h3>
@@ -481,6 +524,14 @@
           <input id="dg-spd-to" type="number" min="2000" max="15000" value="8000" required>
           <button type="submit" class="btn primary full">Chạy đo tốc độ</button>
           <pre id="out-speed" class="code-out">Chưa chạy.</pre>
+        </form>
+
+        <form id="form-wol" class="card">
+          <h3>Wake-on-LAN (Bật máy tính từ xa)</h3>
+          <label for="dg-wol-mac">Địa chỉ MAC máy đích (AA:BB:CC:DD:EE:FF)</label>
+          <input id="dg-wol-mac" type="text" required maxlength="17" placeholder="AA:BB:CC:DD:EE:FF">
+          <button type="submit" class="btn primary full">Gửi Magic Packet (UDP:9)</button>
+          <pre id="out-wol" class="code-out">Chưa gửi.</pre>
         </form>
       </div>
       <div class="card compact-pad">
@@ -588,6 +639,6 @@
   </nav>
 </div>
 
-<script src="/app.js?v=8"></script>
+<script src="/app.js?v=9"></script>
 </body>
 </html>

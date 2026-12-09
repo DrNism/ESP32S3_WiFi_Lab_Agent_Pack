@@ -914,6 +914,45 @@ static esp_err_t handle_clients_acl_put(httpd_req_t *req)
     return send_json_str(req, "200 OK", "{\"ok\":true}");
 }
 
+static esp_err_t handle_diag_wol(httpd_req_t *req)
+{
+    if (!require_auth(req, true)) return ESP_OK;
+    char err[96] = {0};
+    cJSON *body = read_json_body(req, err, sizeof(err));
+    if (!body) return send_err(req, "400 Bad Request", err);
+    cJSON *mac_j = cJSON_GetObjectItem(body, "mac");
+    uint8_t mac[6];
+    if (!cJSON_IsString(mac_j) || !config_parse_mac(mac_j->valuestring, mac)) {
+        cJSON_Delete(body);
+        return send_err(req, "400 Bad Request", "Dia chi MAC khong hop le (AA:BB:CC:DD:EE:FF)");
+    }
+    cJSON_Delete(body);
+    if (diagnostics_send_wol(mac) != ESP_OK) {
+        return send_err(req, "500 Internal Server Error", "Gui goi Wake-on-LAN that bai");
+    }
+    return send_json_str(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t handle_diag_latency_history(httpd_req_t *req)
+{
+    if (!require_auth(req, false)) return ESP_OK;
+    diag_latency_sample_t samples[DIAG_LATENCY_HIST_LEN];
+    size_t n = diagnostics_get_latency_history(samples, DIAG_LATENCY_HIST_LEN);
+    cJSON *root = cJSON_CreateObject();
+    cJSON *arr = cJSON_AddArrayToObject(root, "samples");
+    uint32_t ok_cnt = 0;
+    for (size_t i = 0; i < n; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddNumberToObject(it, "uptime_s", samples[i].uptime_s);
+        cJSON_AddNumberToObject(it, "latency_ms", samples[i].latency_ms);
+        cJSON_AddBoolToObject(it, "ok", samples[i].ok);
+        if (samples[i].ok) ok_cnt++;
+        cJSON_AddItemToArray(arr, it);
+    }
+    cJSON_AddNumberToObject(root, "uptime_pct", n > 0 ? (int)((ok_cnt * 100) / n) : 0);
+    return send_json_obj(req, "200 OK", root);
+}
+
 static esp_err_t handle_diag_speedtest(httpd_req_t *req)
 {
     if (!require_auth(req, true)) return ESP_OK;
@@ -1213,38 +1252,62 @@ static esp_err_t handle_sys_restore(httpd_req_t *req)
 static esp_err_t handle_adblock_status(httpd_req_t *req)
 {
     if (!require_auth(req, false)) return ESP_OK;
-    adblock_stats_t st;
-    dns_adblock_get_stats(&st);
-    app_config_t cfg;
-    config_store_get(&cfg);
+    adblock_stats_t *st = calloc(1, sizeof(adblock_stats_t));
+    app_config_t *cfg = calloc(1, sizeof(app_config_t));
+    if (!st || !cfg) {
+        free(st); free(cfg);
+        return send_err(req, "500 Internal Server Error", "Out of memory");
+    }
+    dns_adblock_get_stats(st);
+    config_store_get(cfg);
 
     cJSON *root = cJSON_CreateObject();
-    cJSON_AddBoolToObject(root, "running", st.running);
-    cJSON_AddBoolToObject(root, "enabled", st.enabled);
-    cJSON_AddBoolToObject(root, "hybrid_adguard", st.hybrid_adguard);
-    cJSON_AddStringToObject(root, "upstream_dns", st.upstream_dns);
-    cJSON_AddNumberToObject(root, "total_queries", st.total_queries);
-    cJSON_AddNumberToObject(root, "blocked_queries", st.blocked_queries);
-    cJSON_AddNumberToObject(root, "cache_hits", st.cache_hits);
-    cJSON_AddNumberToObject(root, "builtin_rules", st.builtin_rules);
-    cJSON_AddNumberToObject(root, "synced_rules", st.synced_rules);
+    cJSON_AddBoolToObject(root, "running", st->running);
+    cJSON_AddBoolToObject(root, "enabled", st->enabled);
+    cJSON_AddBoolToObject(root, "hybrid_adguard", st->hybrid_adguard);
+    cJSON_AddBoolToObject(root, "persisted_spiffs", st->persisted_spiffs);
+    cJSON_AddStringToObject(root, "upstream_dns", st->upstream_dns);
+    cJSON_AddNumberToObject(root, "total_queries", st->total_queries);
+    cJSON_AddNumberToObject(root, "blocked_queries", st->blocked_queries);
+    cJSON_AddNumberToObject(root, "cache_hits", st->cache_hits);
+    cJSON_AddNumberToObject(root, "builtin_rules", st->builtin_rules);
+    cJSON_AddNumberToObject(root, "synced_rules", st->synced_rules);
 
     cJSON *bl = cJSON_AddArrayToObject(root, "blocklist");
-    for (uint8_t i = 0; i < cfg.adblock_block_count && i < CONFIG_MAX_ADBLOCK; i++) {
-        cJSON_AddItemToArray(bl, cJSON_CreateString(cfg.adblock_blocklist[i]));
+    for (uint8_t i = 0; i < cfg->adblock_block_count && i < CONFIG_MAX_ADBLOCK; i++) {
+        cJSON_AddItemToArray(bl, cJSON_CreateString(cfg->adblock_blocklist[i]));
     }
     cJSON *al = cJSON_AddArrayToObject(root, "allowlist");
-    for (uint8_t i = 0; i < cfg.adblock_allow_count && i < CONFIG_MAX_ALLOWLIST; i++) {
-        cJSON_AddItemToArray(al, cJSON_CreateString(cfg.adblock_allowlist[i]));
+    for (uint8_t i = 0; i < cfg->adblock_allow_count && i < CONFIG_MAX_ALLOWLIST; i++) {
+        cJSON_AddItemToArray(al, cJSON_CreateString(cfg->adblock_allowlist[i]));
     }
     cJSON *rec = cJSON_AddArrayToObject(root, "recent_blocked");
-    for (size_t i = 0; i < st.recent_count; i++) {
+    for (size_t i = 0; i < st->recent_count; i++) {
         cJSON *it = cJSON_CreateObject();
-        cJSON_AddStringToObject(it, "domain", st.recent[i].domain);
-        cJSON_AddNumberToObject(it, "uptime_s", st.recent[i].uptime_s);
+        cJSON_AddStringToObject(it, "domain", st->recent[i].domain);
+        cJSON_AddNumberToObject(it, "uptime_s", st->recent[i].uptime_s);
         cJSON_AddItemToArray(rec, it);
     }
-    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    cJSON *ql = cJSON_AddArrayToObject(root, "query_log");
+    for (size_t i = 0; i < st->qlog_count; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "client_ip", st->qlog[i].client_ip);
+        cJSON_AddStringToObject(it, "domain", st->qlog[i].domain);
+        cJSON_AddStringToObject(it, "action", st->qlog[i].action);
+        cJSON_AddNumberToObject(it, "uptime_s", st->qlog[i].uptime_s);
+        cJSON_AddItemToArray(ql, it);
+    }
+    cJSON *top = cJSON_AddArrayToObject(root, "top_domains");
+    for (size_t i = 0; i < st->top_count; i++) {
+        cJSON *it = cJSON_CreateObject();
+        cJSON_AddStringToObject(it, "domain", st->top[i].domain);
+        cJSON_AddNumberToObject(it, "count", st->top[i].count);
+        cJSON_AddBoolToObject(it, "blocked", st->top[i].blocked);
+        cJSON_AddItemToArray(top, it);
+    }
+    mbedtls_platform_zeroize(cfg, sizeof(app_config_t));
+    free(cfg);
+    free(st);
     return send_json_obj(req, "200 OK", root);
 }
 
@@ -1610,7 +1673,7 @@ esp_err_t web_server_start(void)
     for (int i = 0; i < MAX_WS_CLIENTS; i++) s_ws_fds[i] = -1;
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 54;
+    cfg.max_uri_handlers = 58;
     cfg.max_open_sockets = 12;
     cfg.stack_size = 10240;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
@@ -1663,6 +1726,8 @@ esp_err_t web_server_start(void)
         { .uri = "/api/v1/diagnostics/dns",   .method = HTTP_POST, .handler = handle_diag_dns },
         { .uri = "/api/v1/diagnostics/http",  .method = HTTP_POST, .handler = handle_diag_http },
         { .uri = "/api/v1/diagnostics/speedtest", .method = HTTP_POST, .handler = handle_diag_speedtest },
+        { .uri = "/api/v1/diagnostics/wol",   .method = HTTP_POST, .handler = handle_diag_wol },
+        { .uri = "/api/v1/diagnostics/latency-history", .method = HTTP_GET, .handler = handle_diag_latency_history },
 
         { .uri = "/api/v1/adblock/status",    .method = HTTP_GET,  .handler = handle_adblock_status },
         { .uri = "/api/v1/adblock/config",    .method = HTTP_PUT,  .handler = handle_adblock_config },

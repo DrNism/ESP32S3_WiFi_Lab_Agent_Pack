@@ -45,6 +45,9 @@ typedef struct {
 static QueueHandle_t s_queue = NULL;
 static SemaphoreHandle_t s_mutex = NULL;
 static internet_status_t s_inet = { .state = "unknown", .last_check_ms = -1, .last_check_uptime_s = 0 };
+static diag_latency_sample_t s_lat_hist[DIAG_LATENCY_HIST_LEN];
+static size_t s_lat_head = 0;
+static size_t s_lat_count = 0;
 
 bool diagnostics_validate_host(const char *host)
 {
@@ -354,10 +357,16 @@ static void run_internet_probe(void)
     esp_http_client_cleanup(client);
 
     bool ok = (ret == ESP_OK && code >= 200 && code < 400);
+    uint32_t now_s = (uint32_t)(esp_timer_get_time() / 1000000ULL);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     strlcpy(s_inet.state, ok ? "reachable" : "unreachable", sizeof(s_inet.state));
     s_inet.last_check_ms = ok ? ms : -1;
-    s_inet.last_check_uptime_s = (uint32_t)(esp_timer_get_time() / 1000000ULL);
+    s_inet.last_check_uptime_s = now_s;
+    s_lat_hist[s_lat_head].uptime_s = now_s;
+    s_lat_hist[s_lat_head].latency_ms = ok ? ms : 0;
+    s_lat_hist[s_lat_head].ok = ok;
+    s_lat_head = (s_lat_head + 1) % DIAG_LATENCY_HIST_LEN;
+    if (s_lat_count < DIAG_LATENCY_HIST_LEN) s_lat_count++;
     xSemaphoreGive(s_mutex);
 }
 
@@ -397,6 +406,56 @@ void diagnostics_get_internet_status(internet_status_t *out_status)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     *out_status = s_inet;
     xSemaphoreGive(s_mutex);
+}
+
+size_t diagnostics_get_latency_history(diag_latency_sample_t *out_samples, size_t max_samples)
+{
+    if (!out_samples || max_samples == 0 || !s_mutex) return 0;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    size_t n = s_lat_count < max_samples ? s_lat_count : max_samples;
+    size_t start = (s_lat_head + DIAG_LATENCY_HIST_LEN - n) % DIAG_LATENCY_HIST_LEN;
+    for (size_t i = 0; i < n; i++) {
+        out_samples[i] = s_lat_hist[(start + i) % DIAG_LATENCY_HIST_LEN];
+    }
+    xSemaphoreGive(s_mutex);
+    return n;
+}
+
+esp_err_t diagnostics_send_wol(const uint8_t mac[6])
+{
+    if (!mac) return ESP_ERR_INVALID_ARG;
+    uint8_t pkt[102];
+    memset(pkt, 0xFF, 6);
+    for (int i = 0; i < 16; i++) {
+        memcpy(pkt + 6 + i * 6, mac, 6);
+    }
+
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock < 0) return ESP_FAIL;
+    int bcast = 1;
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &bcast, sizeof(bcast));
+
+    struct sockaddr_in dst;
+    memset(&dst, 0, sizeof(dst));
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(9);
+    dst.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    int r1 = sendto(sock, pkt, sizeof(pkt), 0, (struct sockaddr *)&dst, sizeof(dst));
+
+    /* Also send directed broadcast to SoftAP subnet */
+    wifi_runtime_status_t wst;
+    wifi_manager_get_status(&wst);
+    if (wst.lan_ip[0]) {
+        uint32_t ip = ntohl(ipaddr_addr(wst.lan_ip));
+        uint32_t mask = ntohl(ipaddr_addr(wst.lan_mask[0] ? wst.lan_mask : "255.255.255.0"));
+        dst.sin_addr.s_addr = htonl((ip & mask) | (~mask));
+        sendto(sock, pkt, sizeof(pkt), 0, (struct sockaddr *)&dst, sizeof(dst));
+    }
+
+    close(sock);
+    system_monitor_log("info", "Sent Wake-on-LAN Magic Packet to %02X:%02X:%02X:%02X:%02X:%02X",
+                       mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return (r1 == sizeof(pkt)) ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t diagnostics_start_ping(const char *job_id, const char *host, uint8_t count)

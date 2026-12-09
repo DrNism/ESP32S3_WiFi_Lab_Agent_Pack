@@ -13,6 +13,7 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "esp_spiffs.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "lwip/sockets.h"
@@ -27,6 +28,8 @@ static const char *TAG = "dns_adblock";
 #define ADGUARD_DNS_IP   "94.140.14.14"
 #define SYNC_MAX_DOMAINS 15000
 #define SYNC_DOMAIN_LEN  48
+#define ADBLOCK_SPIFFS_PATH "/storage/adblock.bin"
+#define ADBLOCK_BIN_MAGIC   0x41444231U /* "ADB1" */
 
 /* Curated high-impact global + Vietnamese ad/tracker/telemetry domains */
 static const char *const k_builtin_blocklist[] = {
@@ -138,6 +141,15 @@ static uint32_t s_cache_hits = 0;
 static adblock_recent_t s_recent[ADBLOCK_RECENT_MAX];
 static size_t s_recent_head = 0;
 static size_t s_recent_count = 0;
+
+static adblock_qlog_entry_t s_qlog[ADBLOCK_QLOG_MAX];
+static size_t s_qlog_head = 0;
+static size_t s_qlog_count = 0;
+
+static adblock_top_domain_t s_top[ADBLOCK_TOP_MAX];
+static size_t s_top_count = 0;
+static bool s_spiffs_mounted = false;
+static bool s_persisted_spiffs = false;
 
 static dns_cache_entry_t *s_cache = NULL;
 static size_t s_cache_next = 0;
@@ -354,6 +366,91 @@ static void cache_store(const char *qname, uint16_t qtype, const uint8_t *resp, 
     memcpy(e->resp, resp, resp_len);
 }
 
+static void record_query_log(const char *client_ip, const char *domain, const char *action, bool blocked)
+{
+    if (!domain || !domain[0]) return;
+    uint32_t ts = now_s();
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+
+    strlcpy(s_qlog[s_qlog_head].client_ip, client_ip ? client_ip : "", sizeof(s_qlog[s_qlog_head].client_ip));
+    strlcpy(s_qlog[s_qlog_head].domain, domain, sizeof(s_qlog[s_qlog_head].domain));
+    strlcpy(s_qlog[s_qlog_head].action, action, sizeof(s_qlog[s_qlog_head].action));
+    s_qlog[s_qlog_head].uptime_s = ts;
+    s_qlog_head = (s_qlog_head + 1) % ADBLOCK_QLOG_MAX;
+    if (s_qlog_count < ADBLOCK_QLOG_MAX) s_qlog_count++;
+
+    /* Update Top Queried Domains table (bounded to ADBLOCK_TOP_MAX) */
+    int found = -1;
+    int min_idx = 0;
+    for (size_t i = 0; i < s_top_count; i++) {
+        if (strcasecmp(s_top[i].domain, domain) == 0) {
+            found = (int)i;
+            break;
+        }
+        if (s_top[i].count < s_top[min_idx].count) min_idx = (int)i;
+    }
+    if (found >= 0) {
+        s_top[found].count++;
+        s_top[found].blocked = blocked;
+    } else if (s_top_count < ADBLOCK_TOP_MAX) {
+        strlcpy(s_top[s_top_count].domain, domain, sizeof(s_top[s_top_count].domain));
+        s_top[s_top_count].count = 1;
+        s_top[s_top_count].blocked = blocked;
+        s_top_count++;
+    } else if (s_top[min_idx].count <= 1) {
+        strlcpy(s_top[min_idx].domain, domain, sizeof(s_top[min_idx].domain));
+        s_top[min_idx].count = 1;
+        s_top[min_idx].blocked = blocked;
+    }
+
+    xSemaphoreGive(s_mutex);
+}
+
+static bool save_synced_list_to_spiffs(const char (*list)[SYNC_DOMAIN_LEN], uint32_t count)
+{
+    if (!s_spiffs_mounted || !list || count == 0) return false;
+    FILE *f = fopen(ADBLOCK_SPIFFS_PATH, "wb");
+    if (!f) {
+        ESP_LOGW(TAG, "Cannot open %s for writing", ADBLOCK_SPIFFS_PATH);
+        return false;
+    }
+    uint32_t hdr[2] = { ADBLOCK_BIN_MAGIC, count };
+    bool ok = (fwrite(hdr, sizeof(uint32_t), 2, f) == 2) &&
+              (fwrite(list, SYNC_DOMAIN_LEN, count, f) == count);
+    fclose(f);
+    if (ok) {
+        s_persisted_spiffs = true;
+        system_monitor_log("info", "Saved %lu AdBlock domains to SPIFFS (%s)", (unsigned long)count, ADBLOCK_SPIFFS_PATH);
+    }
+    return ok;
+}
+
+static void load_synced_list_from_spiffs(void)
+{
+    if (!s_spiffs_mounted) return;
+    FILE *f = fopen(ADBLOCK_SPIFFS_PATH, "rb");
+    if (!f) return;
+    uint32_t hdr[2] = {0, 0};
+    if (fread(hdr, sizeof(uint32_t), 2, f) == 2 &&
+        hdr[0] == ADBLOCK_BIN_MAGIC && hdr[1] > 0 && hdr[1] <= SYNC_MAX_DOMAINS) {
+        uint32_t count = hdr[1];
+        char (*buf)[SYNC_DOMAIN_LEN] = heap_caps_calloc(count, SYNC_DOMAIN_LEN, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (buf) {
+            if (fread(buf, SYNC_DOMAIN_LEN, count, f) == count) {
+                xSemaphoreTake(s_mutex, portMAX_DELAY);
+                s_synced_list = buf;
+                s_synced_count = count;
+                s_persisted_spiffs = true;
+                xSemaphoreGive(s_mutex);
+                system_monitor_log("info", "Loaded %lu persistent AdBlock domains from SPIFFS into PSRAM", (unsigned long)count);
+            } else {
+                free(buf);
+            }
+        }
+    }
+    fclose(f);
+}
+
 static void record_blocked(const char *domain)
 {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -464,12 +561,16 @@ static void dns_proxy_task(void *arg)
             continue;
         }
 
+        char cli_ip[16] = {0};
+        inet_ntop(AF_INET, &cli.sin_addr, cli_ip, sizeof(cli_ip));
+
         /* 1. Check AdBlock filter */
         if (should_block_domain(qname)) {
             size_t rlen = build_blocked_response(req_buf, (size_t)len, qend, qtype, resp_buf);
             if (rlen > 0) {
                 sendto(sock, resp_buf, rlen, 0, (struct sockaddr *)&cli, clilen);
                 record_blocked(qname);
+                record_query_log(cli_ip, qname, "blocked", true);
             }
             continue;
         }
@@ -481,6 +582,7 @@ static void dns_proxy_task(void *arg)
             s_cache_hits++;
             xSemaphoreGive(s_mutex);
             sendto(sock, resp_buf, clen, 0, (struct sockaddr *)&cli, clilen);
+            record_query_log(cli_ip, qname, "cached", false);
             continue;
         }
 
@@ -489,6 +591,7 @@ static void dns_proxy_task(void *arg)
         if (flen >= 12) {
             cache_store(qname, qtype, resp_buf, (size_t)flen);
             sendto(sock, resp_buf, (size_t)flen, 0, (struct sockaddr *)&cli, clilen);
+            record_query_log(cli_ip, qname, "allowed", false);
         }
     }
 }
@@ -529,6 +632,20 @@ esp_err_t dns_adblock_init(void)
     s_cache = heap_caps_calloc(DNS_CACHE_SIZE, sizeof(dns_cache_entry_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_cache) {
         s_cache = calloc(DNS_CACHE_SIZE, sizeof(dns_cache_entry_t));
+    }
+
+    /* Mount SPIFFS /storage partition (1 MB) for persistent AdBlock list */
+    esp_vfs_spiffs_conf_t spiffs_cfg = {
+        .base_path = "/storage",
+        .partition_label = "storage",
+        .max_files = 4,
+        .format_if_mount_failed = true
+    };
+    if (esp_vfs_spiffs_register(&spiffs_cfg) == ESP_OK) {
+        s_spiffs_mounted = true;
+        load_synced_list_from_spiffs();
+    } else {
+        ESP_LOGW(TAG, "SPIFFS /storage mount failed; synced list will remain PSRAM-only");
     }
 
     dns_adblock_reload_config();
@@ -670,8 +787,9 @@ static void adblock_sync_task(void *arg)
         return;
     }
 
-    app_job_update(a->job_id, JOB_STATE_RUNNING, 85, "Dang sap xep chi muc tim kiem nhi phan...", NULL);
+    app_job_update(a->job_id, JOB_STATE_RUNNING, 85, "Dang sap xep va luu xuong Flash SPIFFS...", NULL);
     qsort(new_list, count, SYNC_DOMAIN_LEN, cmp_domain);
+    bool saved = save_synced_list_to_spiffs((const char (*)[SYNC_DOMAIN_LEN])new_list, count);
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     char (*old_list)[SYNC_DOMAIN_LEN] = s_synced_list;
@@ -681,8 +799,9 @@ static void adblock_sync_task(void *arg)
     xSemaphoreGive(s_mutex);
     if (old_list) free(old_list);
 
-    char msg[96];
-    snprintf(msg, sizeof(msg), "Da dong bo %lu ten mien vao PSRAM", (unsigned long)count);
+    char msg[112];
+    snprintf(msg, sizeof(msg), "Da dong bo %lu ten mien vao PSRAM%s",
+             (unsigned long)count, saved ? " & luu ben vung Flash SPIFFS" : "");
     char res[96];
     snprintf(res, sizeof(res), "{\"synced_rules\":%lu}", (unsigned long)count);
     app_job_update(a->job_id, JOB_STATE_DONE, 100, msg, res);
@@ -717,6 +836,7 @@ void dns_adblock_get_stats(adblock_stats_t *out_stats)
     out_stats->running = s_running;
     out_stats->enabled = s_enabled;
     out_stats->hybrid_adguard = s_hybrid_adguard;
+    out_stats->persisted_spiffs = s_persisted_spiffs;
     strlcpy(out_stats->upstream_dns, s_upstream_dns, sizeof(out_stats->upstream_dns));
     out_stats->total_queries = s_total_queries;
     out_stats->blocked_queries = s_blocked_queries;
@@ -726,9 +846,18 @@ void dns_adblock_get_stats(adblock_stats_t *out_stats)
     out_stats->recent_count = s_recent_count;
     size_t start = (s_recent_head + ADBLOCK_RECENT_MAX - s_recent_count) % ADBLOCK_RECENT_MAX;
     for (size_t i = 0; i < s_recent_count; i++) {
-        /* Copy newest first */
         size_t idx = (start + s_recent_count - 1 - i) % ADBLOCK_RECENT_MAX;
         out_stats->recent[i] = s_recent[idx];
+    }
+    out_stats->qlog_count = s_qlog_count;
+    size_t qstart = (s_qlog_head + ADBLOCK_QLOG_MAX - s_qlog_count) % ADBLOCK_QLOG_MAX;
+    for (size_t i = 0; i < s_qlog_count; i++) {
+        size_t idx = (qstart + s_qlog_count - 1 - i) % ADBLOCK_QLOG_MAX;
+        out_stats->qlog[i] = s_qlog[idx];
+    }
+    out_stats->top_count = s_top_count;
+    for (size_t i = 0; i < s_top_count; i++) {
+        out_stats->top[i] = s_top[i];
     }
     xSemaphoreGive(s_mutex);
 }
@@ -742,5 +871,8 @@ void dns_adblock_reset_stats(void)
     s_cache_hits = 0;
     s_recent_head = 0;
     s_recent_count = 0;
+    s_qlog_head = 0;
+    s_qlog_count = 0;
+    s_top_count = 0;
     xSemaphoreGive(s_mutex);
 }

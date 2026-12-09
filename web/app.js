@@ -189,6 +189,7 @@ async function loadRepeaterConfig() {
     $('f-up-pass').value = '';
     $('f-up-pass-badge').textContent = c.upstream_password_configured ? 'Đã cấu hình' : 'Chưa đặt';
     $('f-ap-ssid').value = c.ap_ssid || '';
+    if ($('qr-ssid')) $('qr-ssid').value = c.ap_ssid || '';
     $('f-ap-pass').value = '';
     $('f-ap-pass-badge').textContent = c.ap_password_configured ? 'Đã cấu hình' : 'Chưa đặt';
     $('f-ap-max').value = c.ap_max_clients || 4;
@@ -417,6 +418,7 @@ function switchPage(page) {
   if (page === 'clients') { loadClients(); loadAcl(); loadClientHistory(); }
   if (page === 'adblock') { loadAdblock(); }
   if (page === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
+  if (page === 'diagnostics') { loadLatencyHistory(); }
   if (page === 'system') { loadSystemInfo(); loadLogs(); loadSchedule(); }
 }
 
@@ -426,6 +428,7 @@ function refreshAll() {
   if (currentPage === 'clients') { loadClients(); loadAcl(); loadClientHistory(); }
   if (currentPage === 'adblock') { loadAdblock(); }
   if (currentPage === 'analyzer') { loadLatestScan(); loadRssiHistory(); }
+  if (currentPage === 'diagnostics') { loadLatencyHistory(); }
   if (currentPage === 'system') { loadSystemInfo(); loadLogs(); loadSchedule(); }
 }
 
@@ -565,6 +568,147 @@ $('form-http').onsubmit = (e) => {
 $('form-speed').onsubmit = (e) => {
   e.preventDefault();
   runDiag('/diagnostics/speedtest', {url: $('dg-spd-url').value.trim(), timeout_ms: Number($('dg-spd-to').value)}, $('out-speed'), e.target.querySelector('button'));
+};
+
+$('form-wol').onsubmit = async (e) => {
+  e.preventDefault();
+  const out = $('out-wol');
+  out.textContent = 'Đang gửi Magic Packet...';
+  try {
+    await api('/diagnostics/wol', {method: 'POST', body: JSON.stringify({mac: $('dg-wol-mac').value.trim()})});
+    out.textContent = 'Đã gửi Wake-on-LAN Magic Packet thành công!';
+    toast('Đã gửi gói Wake-on-LAN');
+  } catch (ex) { out.textContent = 'Lỗi: ' + ex.message; }
+};
+
+async function loadLatencyHistory() {
+  try {
+    const d = await api('/diagnostics/latency-history');
+    const arr = d.samples || [];
+    const pill = $('lat-uptime-pill');
+    if (pill) {
+      pill.textContent = 'Uptime: ' + (d.uptime_pct || 0) + '% (' + arr.length + ' mẫu)';
+      pill.className = 'pill ' + ((d.uptime_pct || 0) >= 90 ? 'ok' : 'warn');
+    }
+    if (!arr.length) {
+      $('lat-chart').innerHTML = '<div class="muted small">Chưa có mẫu độ trễ (tự ghi mỗi 30 giây khi có Internet).</div>';
+      return;
+    }
+    const w = 560, h = 135;
+    const maxMs = Math.max(50, ...arr.map(p => Number(p.latency_ms || 0)));
+    const pts = arr.map((p, i) => {
+      const x = arr.length === 1 ? 280 : Math.round(18 + (i / (arr.length - 1)) * (w - 36));
+      const y = p.ok ? Math.round(h - 20 - (Number(p.latency_ms || 0) / maxMs) * (h - 42)) : (h - 14);
+      return x + ',' + y;
+    }).join(' ');
+    const last = arr[arr.length - 1];
+    $('lat-chart').innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="135">' +
+      '<polyline fill="none" stroke="#38bdf8" stroke-width="2.4" points="' + pts + '"/>' +
+      '<text x="14" y="16" fill="#94a3b8" font-size="11.5">Gần nhất: ' + (last.ok ? (last.latency_ms + ' ms') : 'Timeout') + ' | Đỉnh: ' + maxMs + ' ms</text></svg>';
+  } catch (_) {}
+}
+
+/* Compact offline QR Code (ISO 18004 Byte Mode, EC-L, Ver 1-6) SVG generator */
+function makeQrSvg(text) {
+  const bytes = Array.from(new TextEncoder().encode(text));
+  const caps = [0, 17, 32, 53, 78, 106, 134];
+  const ecLens = [0, 7, 10, 15, 20, 26, 36];
+  let ver = 1;
+  while (ver < caps.length && bytes.length > caps[ver]) ver++;
+  if (ver >= caps.length) return '<div class="msg error">Chuỗi Wi-Fi quá dài cho QR</div>';
+  const size = ver * 4 + 17;
+  const totalData = caps[ver] + 2;
+  const ecLen = ecLens[ver];
+  /* Build bit stream: 0100 (Byte), 8-bit len, data bytes, terminator, pad */
+  const bits = [];
+  const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };
+  pushBits(4, 4); pushBits(bytes.length, 8);
+  bytes.forEach(b => pushBits(b, 8));
+  pushBits(0, Math.min(4, totalData * 8 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const dc = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let v = 0; for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j]; dc.push(v);
+  }
+  const pads = [0xEC, 0x11];
+  for (let i = 0; dc.length < totalData; i++) dc.push(pads[i & 1]);
+  /* GF(256) Reed-Solomon */
+  const gfMul = (a, b) => { let r = 0; for (let i = 0; i < 8; i++) { if (b & 1) r ^= a; const hi = a & 0x80; a = (a << 1) & 0xFF; if (hi) a ^= 0x11D; b >>= 1; } return r; };
+  let gen = [1];
+  for (let i = 0; i < ecLen; i++) {
+    let alpha = 1; for (let k = 0; k < i; k++) alpha = gfMul(alpha, 2);
+    const next = new Array(gen.length + 1).fill(0);
+    for (let j = 0; j < gen.length; j++) { next[j] ^= gen[j]; next[j + 1] ^= gfMul(gen[j], alpha); }
+    gen = next;
+  }
+  const ecc = new Array(ecLen).fill(0);
+  for (let i = 0; i < dc.length; i++) {
+    const f = dc[i] ^ ecc[0];
+    ecc.shift(); ecc.push(0);
+    if (f) for (let j = 0; j < ecLen; j++) ecc[j] ^= gfMul(gen[j + 1], f);
+  }
+  const codewords = dc.concat(ecc);
+  const m = Array.from({length: size}, () => new Array(size).fill(-1));
+  const setMod = (r, c, v) => { if (r >= 0 && r < size && c >= 0 && c < size) m[r][c] = v; };
+  const finder = (r, c) => {
+    for (let dy = -1; dy <= 7; dy++) for (let dx = -1; dx <= 7; dx++) {
+      const inB = dx >= 0 && dx <= 6 && dy >= 0 && dy <= 6;
+      const dark = inB && (dx === 0 || dx === 6 || dy === 0 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4));
+      setMod(r + dy, c + dx, dark ? 1 : 0);
+    }
+  };
+  finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+  for (let i = 8; i < size - 8; i++) { setMod(6, i, (i & 1) ^ 1); setMod(i, 6, (i & 1) ^ 1); }
+  if (ver >= 2) {
+    const ap = size - 7;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const d = Math.max(Math.abs(dx), Math.abs(dy));
+      setMod(ap + dy, ap + dx, d !== 1 ? 1 : 0);
+    }
+  }
+  /* Reserve format info */
+  for (let i = 0; i <= 8; i++) { if (m[8][i] < 0) m[8][i] = 0; if (m[i][8] < 0) m[i][8] = 0; }
+  for (let i = size - 8; i < size; i++) { if (m[8][i] < 0) m[8][i] = 0; if (m[i][8] < 0) m[i][8] = 0; }
+  setMod(size - 8, 8, 1);
+  /* Place data bits with mask 0 ((r + c) % 2 === 0) */
+  let bi = 0;
+  for (let col = size - 1; col >= 1; col -= 2) {
+    if (col === 6) col--;
+    const up = ((col + 1) & 2) === 0;
+    for (let row = 0; row < size; row++) {
+      const r = up ? (size - 1 - row) : row;
+      for (let d = 0; d < 2; d++) {
+        const c = col - d;
+        if (m[r][c] < 0) {
+          const bit = bi < codewords.length * 8 ? ((codewords[bi >> 3] >> (7 - (bi & 7))) & 1) : 0;
+          bi++;
+          m[r][c] = bit ^ (((r + c) & 1) === 0 ? 1 : 0);
+        }
+      }
+    }
+  }
+  /* Format bits for EC-L (01) + Mask 0 (000) -> 111011111000100 */
+  const fmt = 0x77C4;
+  for (let i = 0; i <= 5; i++) setMod(8, i, (fmt >> (14 - i)) & 1);
+  setMod(8, 7, (fmt >> 8) & 1); setMod(8, 8, (fmt >> 7) & 1); setMod(7, 8, (fmt >> 6) & 1);
+  for (let i = 0; i <= 5; i++) setMod(5 - i, 8, (fmt >> (5 - i)) & 1);
+  for (let i = 0; i < 8; i++) setMod(8, size - 1 - i, (fmt >> i) & 1);
+  for (let i = 0; i < 7; i++) setMod(size - 7 + i, 8, (fmt >> (14 - i)) & 1);
+  const pad = 4, dim = size + pad * 2;
+  let rects = '';
+  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
+    if (m[r][c] === 1) rects += '<rect x="' + (c + pad) + '" y="' + (r + pad) + '" width="1" height="1"/>';
+  }
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + dim + ' ' + dim + '" width="220" height="220" style="background:#fff;border-radius:12px;padding:6px"><g fill="#000">' + rects + '</g></svg>';
+}
+
+$('btn-qr-gen').onclick = () => {
+  const ssid = $('qr-ssid').value.trim(), pass = $('qr-pass').value;
+  if (!ssid) { toast('Thiếu SSID SoftAP'); return; }
+  const escQr = (s) => s.replace(/([\\;,:"])/g, '\\$1');
+  const payload = 'WIFI:T:' + (pass ? 'WPA' : 'nopass') + ';S:' + escQr(ssid) + ';P:' + escQr(pass) + ';;';
+  $('qr-box').innerHTML = makeQrSvg(payload);
+  toast('Đã tạo mã QR Wi-Fi (quét bằng camera điện thoại)');
 };
 
 $('btn-export-report').onclick = async () => {
@@ -752,12 +896,28 @@ async function loadAdblock() {
     $('ab-blocked').textContent = blk + ' (' + pct + '%)';
     const bar = $('ab-bar'); if (bar) bar.style.width = Math.min(100, pct) + '%';
     $('ab-cache').textContent = String(d.cache_hits || 0);
-    $('ab-rules').textContent = 'Luật tích hợp: ' + (d.builtin_rules || 0) + ' | PSRAM synced: ' + (d.synced_rules || 0);
+    $('ab-rules').textContent = 'Luật: ' + (d.builtin_rules || 0) + ' + ' + (d.synced_rules || 0) + ' synced';
+    const sb = $('ab-spiffs-badge');
+    if (sb) {
+      sb.textContent = d.persisted_spiffs ? 'Đã lưu bền vững Flash SPIFFS' : 'Chưa lưu Flash';
+      sb.className = 'pill ' + (d.persisted_spiffs ? 'ok' : 'warn');
+    }
     $('ab-enable').checked = !!d.enabled;
     $('ab-hybrid').checked = !!d.hybrid_adguard;
     abBlocklist = Array.isArray(d.blocklist) ? d.blocklist.slice() : [];
     abAllowlist = Array.isArray(d.allowlist) ? d.allowlist.slice() : [];
     renderAbLists();
+    const mkLink = (dom) => '<a href="https://' + encodeURIComponent(dom) + '" target="_blank" rel="noopener noreferrer" style="color:#93c5fd;text-decoration:none">' + esc(dom) + '</a>';
+    const top = (d.top_domains || []).slice().sort((a, b) => (b.count || 0) - (a.count || 0));
+    $('ab-top-body').innerHTML = top.length ? top.map(t =>
+      '<tr><td>' + mkLink(t.domain) + '</td><td><strong>' + esc(t.count) + '</strong></td><td>' +
+      (t.blocked ? '<span class="pill err">Đã chặn</span>' : '<span class="pill ok">Cho phép</span>') + '</td></tr>'
+    ).join('') : '<tr><td colspan="3" class="muted">Chưa có dữ liệu truy vấn.</td></tr>';
+    const ql = d.query_log || [];
+    $('ab-qlog-body').innerHTML = ql.length ? ql.map(q => {
+      const cls = q.action === 'blocked' ? 'err' : (q.action === 'cached' ? 'warn' : 'ok');
+      return '<tr><td>' + esc(q.client_ip) + '</td><td>' + mkLink(q.domain) + '</td><td><span class="pill ' + cls + '">' + esc(q.action) + '</span></td><td>' + fmtDur(q.uptime_s) + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="muted">Chưa có truy vấn nào.</td></tr>';
     const rec = d.recent_blocked || [];
     $('ab-rec-body').innerHTML = rec.length ? rec.map(r =>
       '<tr><td>' + esc(r.domain) + '</td><td>' + fmtDur(r.uptime_s) + '</td></tr>'
