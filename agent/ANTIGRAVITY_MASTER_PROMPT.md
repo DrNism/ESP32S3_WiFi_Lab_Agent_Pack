@@ -21,15 +21,16 @@ The device has no display or external modules in the current hardware baseline. 
 ## Non-negotiable product rule
 
 Every user-facing feature must be controlled from the ESP32-hosted website:
-- upstream Wi-Fi scan/select/connect;
+- upstream Wi-Fi scan/select/connect and backup Wi-Fi failover profiles;
 - upstream password entry/change;
-- repeater SSID/password;
-- LAN subnet and DHCP settings;
+- repeater SSID/password, offline Wi-Fi QR sharing, RF TX power & power save;
+- LAN subnet, DHCP settings, custom DNS and IPv4 NAPT port forwarding;
 - enable/disable and status of repeater;
-- connected client list;
-- Wi-Fi scan/analyzer;
-- network diagnostics;
-- system status/logs/restart/reset.
+- connected client list, SoftAP MAC ACL, client history & new-device alerts;
+- Hybrid Local DNS AdBlocker (PSRAM/SPIFFS sync, blocklist/whitelist, query log & stats) and mDNS (`wifilab.local`);
+- Wi-Fi scan/analyzer (channel chart + RSSI history);
+- network diagnostics (Ping, DNS, HTTP/HTTPS, Speed Test, Wake-on-LAN, latency history & report export);
+- system status/logs, NTP scheduler, config backup/restore, Web OTA (SHA-256 + rollback), restart and factory reset.
 
 Do not make source-code edits necessary for normal configuration after firmware installation. Do not create a desktop app or mobile app as the primary interface. Do not depend on external CDN assets.
 

@@ -1,88 +1,69 @@
 # 08 — Implementation Roadmap
 
-Agent must execute in phases and keep a checklist in `IMPLEMENTATION_STATUS.md`.
+Tiến độ thực tế và kết quả kiểm thử phần cứng được ghi nhận chi tiết tại `IMPLEMENTATION_STATUS.md`, `BUILD_REPORT.md` và `TEST_REPORT.md`.
 
 ## Phase 0 — Inspect and establish baseline
-
-- [ ] Inspect existing repository and preserve useful working code.
-- [ ] Detect ESP-IDF version and target board configuration.
-- [ ] Verify N16R8 flash and PSRAM configuration.
-- [ ] Verify NAPT APIs/Kconfig in the selected IDF version.
-- [ ] Create clean build baseline.
-- [ ] Record assumptions and unresolved hardware-specific details.
-
-Exit criteria: clean minimal ESP32-S3 build, no unverified NAPT assumptions.
+- [x] Inspect existing repository and preserve useful working code.
+- [x] Detect ESP-IDF version (`v5.4.5`) and target board configuration (`esp32s3`).
+- [x] Verify N16R8 16 MB Flash and 8 MB Octal PSRAM configuration.
+- [x] Verify NAPT APIs/Kconfig in ESP-IDF v5.4.5.
+- [x] Create clean build baseline (`187,136 B`).
+- [x] Record hardware-specific details in `BUILD_REPORT.md`.
 
 ## Phase 1 — Network foundation
-
-- [ ] Initialize NVS, netif, event loop.
-- [ ] Create AP and STA netifs.
-- [ ] Start APSTA and keep management AP available.
-- [ ] Configure LAN IP and DHCP pool.
-- [ ] Connect STA to upstream using test credentials stored only locally.
-- [ ] Detect upstream subnet and avoid overlap.
-- [ ] Configure NAPT and verify actual forwarding.
-- [ ] Implement reconnect worker/state machine.
-
-Exit criteria: connected client gets IP and reaches Internet through NAT.
+- [x] Initialize NVS, netif, event loop.
+- [x] Create AP and STA netifs.
+- [x] Start APSTA and keep management AP available.
+- [x] Configure LAN IP (`192.168.50.1/24`) and DHCP pool (`100–180`).
+- [x] Connect STA to upstream and verify end-to-end NAT on physical phone.
+- [x] Detect upstream subnet and auto-switch on overlap.
+- [x] Configure NAPT and verify actual forwarding.
+- [x] Implement reconnect worker/state machine with exponential backoff + jitter.
 
 ## Phase 2 — Website foundation
-
-- [ ] Embed static website assets.
-- [ ] Start HTTP server on AP management interface.
-- [ ] Implement first-boot wizard and admin authentication.
-- [ ] Implement REST API and input validation.
-- [ ] Implement WebSocket status events.
-- [ ] Add responsive dashboard.
-- [ ] Ensure website still loads during upstream outage.
-
-Exit criteria: all essential network state visible and manageable from browser.
+- [x] Embed static website assets (`web/index.html`, `web/app.css`, `web/app.js`).
+- [x] Start HTTP server on AP management interface (AP subnet policy).
+- [x] Implement first-boot wizard and admin authentication.
+- [x] Implement REST API and server-side input validation.
+- [x] Implement WebSocket status/job/client/log events (`/api/v1/ws`).
+- [x] Add responsive dashboard.
+- [x] Ensure website still loads during upstream outage.
 
 ## Phase 3 — Repeater configuration
-
-- [ ] Wi-Fi scan from website.
-- [ ] Select upstream or enter hidden SSID.
-- [ ] Enter/replace upstream password.
-- [ ] Configure AP SSID/password.
-- [ ] Test-connect then apply transactionally.
-- [ ] Persist config to NVS.
-- [ ] Roll back failed configuration.
-- [ ] Display actual channel and explain APSTA shared-channel behavior.
-
-Exit criteria: user can configure and change repeater settings entirely in website.
+- [x] Wi-Fi scan from website (async job).
+- [x] Select upstream or enter hidden SSID.
+- [x] Enter/replace upstream password without exposing stored secrets.
+- [x] Configure AP SSID/password and max clients.
+- [x] Test-connect then apply transactionally (18s timeout).
+- [x] Persist versioned config to NVS.
+- [x] Roll back failed configuration automatically.
+- [x] Display actual channel and explain APSTA shared-channel behavior.
 
 ## Phase 4 — Monitoring and tools
-
-- [ ] Client list with accurate fields only.
-- [ ] Upstream RSSI and link state.
-- [ ] Channel distribution chart.
-- [ ] Internet connectivity check.
-- [ ] DNS/HTTP diagnostics.
-- [ ] System resource monitor.
-- [ ] Bounded logs.
-
-Exit criteria: website provides live operational monitoring and diagnostics.
+- [x] Client list with accurate driver/DHCP fields only.
+- [x] Upstream RSSI and link state + RSSI history chart (60 samples).
+- [x] Channel distribution SVG chart (1–13) + cleanest channel recommendation.
+- [x] Periodic Internet connectivity check (30s).
+- [x] Async Ping / DNS / HTTP diagnostics.
+- [x] System resource monitor (Heap, PSRAM, Flash, uptime, reset reason).
+- [x] Bounded ring buffer logs (100 entries).
 
 ## Phase 5 — Hardening
+- [x] Login rate limiting (5 fails / 60s lockout) and 30-min sliding session expiry.
+- [x] CSRF protection (`X-CSRF-Token`) on all state-changing endpoints.
+- [x] NVS schema migration (v3/v4/v5 → v6).
+- [x] Recovery AP mode & Factory reset (`RESET-WIFILAB`).
+- [x] Web OTA with SHA-256 verification and bootloader auto-rollback.
+- [ ] Extended physical soak & fault-injection test sign-off (T10–T13, T15, T17).
 
-- [ ] Login rate limiting and session expiry.
-- [ ] CSRF protection.
-- [ ] NVS schema migration.
-- [ ] Heap/resource soak test.
-- [ ] Recovery mode.
-- [ ] Factory reset.
-- [ ] OTA only if secure update and rollback are implemented.
-- [ ] Full test report.
-
-Exit criteria: no critical defects in acceptance matrix.
-
-## Agent execution rules
-
-- Work autonomously through phases where environment permits.
-- Do not stop after generating a plan; implement, build, test and fix.
-- Do not fabricate physical test results.
-- If hardware is unavailable, run compile/static tests and clearly mark hardware tests `NOT VERIFIED`.
-- After each phase update `IMPLEMENTATION_STATUS.md`.
-- Keep changes small and build frequently.
-- Never remove a working feature without documenting why.
-- Ask the user only when a real blocker requires physical information (e.g. exact board USB/flash/PSRAM variant), not for ordinary implementation decisions.
+## Phase 6 — Post-MVP Enhancements (v6–v9)
+- [x] Repeater enable/disable toggle & 3 Backup Wi-Fi failover profiles.
+- [x] SoftAP MAC ACL (`disabled`/`blocklist`/`allowlist`, max 8 MACs), client history (16 MACs) & new-device WS alerts.
+- [x] Pro Networking: Custom Upstream DNS, IPv4 NAPT Port Forwarding (max 8 TCP/UDP rules), RF TX Power (8–20 dBm) & Power Save toggle.
+- [x] Hybrid Local DNS AdBlocker (`components/dns_adblock`): UDP:53 proxy, 67 built-in rules, custom blocklist/allowlist, 64-entry PSRAM DNS cache, 15,000-domain PSRAM sync with SPIFFS persistence (`/storage/adblock.bin`), 40-entry query log & top 12 domains.
+- [x] Official `espressif/mdns` (`http://wifilab.local/`) & local DNS resolution (`wifilab.lan`, `repeater.local`, `esp32.local`).
+- [x] Internal chip temperature sensor, SNTP (UTC+7), NTP night sleep schedule & daily auto-reboot.
+- [x] Diagnostics upgrades: Speed Test (2 MB cap), Wake-on-LAN (UDP:9), Internet latency history SVG chart (60 samples), JSON diagnostic report export.
+- [x] Non-secret JSON config backup & restore.
+- [x] Web UI v9 redesign: dark glass/slate theme, inline SVG icons, Hero Topology Strip, segmented sub-tabs, 100% offline ISO 18004 SVG Wi-Fi QR generator.
+- [ ] Full physical hardware test sign-off for post-MVP matrix (T18–T25 in `TEST_REPORT.md`).

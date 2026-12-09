@@ -5,154 +5,121 @@
 ```text
 Browser (phone / laptop)
         |
-        | HTTP + WebSocket
+        | HTTP + WebSocket (port 80)   &   DNS queries (UDP:53) / mDNS (UDP:5353)
         v
-ESP32-S3 SoftAP management LAN
+ESP32-S3 SoftAP management LAN (192.168.50.1/24)
         |
-        +---- Web UI static assets
-        |
-        +---- HTTP REST API / WebSocket
-        |
-        +---- Auth + Session + CSRF protection
+        +---- Web UI static assets (embedded HTML/CSS/JS)
+        +---- HTTP REST API (51 routes) / WebSocket (/api/v1/ws) + Web OTA
+        +---- Auth + Session + CSRF + SoftAP Subnet Policy
+        +---- Local DNS AdBlocker Proxy (UDP:53) + mDNS (wifilab.local)
         |
         v
 Application services
-  |        |         |          |
-Config   Wi-Fi     NAT       Diagnostics
-NVS      Manager   Manager   Manager
-  |        |         |          |
-  +--------+---------+----------+
-                    |
-            ESP-NETIF / lwIP
-                    |
-           Wi-Fi driver APSTA
-              /          \
-        SoftAP            STA
-      downstream        upstream
-                           |
-                       Router / Internet
+  |        |          |           |            |           |
+Config   App Core   Wi-Fi/NAT   DNS AdBlock  Diagnostics  System
+(NVS v6) (FSM/Jobs) (APSTA/ACL) (PSRAM/SPIFFS) (Worker)   (SNTP/Temp)
+  |        |          |           |            |           |
+  +--------+----------+-----------+------------+-----------+
+                              |
+                      ESP-NETIF / lwIP (IPv4 NAPT + Portmap)
+                              |
+                     Wi-Fi driver APSTA (2.4 GHz)
+                        /                  \
+                  SoftAP                    STA
+                downstream                upstream
+                                             |
+                                     Router / Internet
 ```
 
-## 2. Suggested source tree
+## 2. Actual source tree
 
 ```text
-ESP32S3_WiFi_Lab/
+ESP32S3_WiFi_Lab_Agent_Pack/
 ├── CMakeLists.txt
 ├── sdkconfig.defaults
 ├── partitions.csv
+├── dependencies.lock
+├── README.md
+├── IMPLEMENTATION_STATUS.md
+├── BUILD_REPORT.md
+├── TEST_REPORT.md
 ├── main/
 │   ├── CMakeLists.txt
-│   └── app_main.cpp
+│   ├── idf_component.yml          # espressif/mdns ^1.4.2
+│   └── app_main.c                 # Boot sequence & OTA rollback validation
 ├── components/
-│   ├── app_core/
-│   ├── config_store/
-│   ├── wifi_manager/
-│   ├── repeater/
-│   ├── nat_manager/
-│   ├── dhcp_manager/
-│   ├── client_manager/
-│   ├── wifi_survey/
-│   ├── diagnostics/
-│   ├── web_server/
-│   ├── auth_manager/
-│   └── system_monitor/
+│   ├── app_core/                  # State machine + async Job Manager (max 10 jobs)
+│   ├── auth_manager/              # PBKDF2-HMAC-SHA256, sessions (max 4), CSRF, rate limit
+│   ├── config_store/              # Versioned NVS config (schema v6, v3-v5 migration)
+│   ├── diagnostics/               # Async worker: Ping, DNS, HTTP, SpeedTest, WoL, Latency probe
+│   ├── dns_adblock/               # UDP:53 DNS proxy, PSRAM 15k list + cache, SPIFFS persistence
+│   ├── system_monitor/            # Heap/PSRAM/Flash, chip temp sensor, SNTP UTC+7, ring logs
+│   ├── web_server/                # esp_http_server (REST, WS, OTA, captive redirects, assets)
+│   └── wifi_manager/              # APSTA, DHCP/DNS, subnet overlap, NAPT, Portmap, ACL, scheduler
+├── managed_components/
+│   └── espressif__mdns/           # Official Espressif mDNS component
 ├── web/
-│   ├── index.html
-│   ├── assets/
-│   ├── css/
-│   └── js/
-├── test/
+│   ├── index.html                 # 7-page responsive Vietnamese SPA
+│   ├── app.css                    # Dark glass/slate theme, SVG styling
+│   └── app.js                     # REST/WS client, SVG charts, offline ISO 18004 QR generator
+├── agent/
+│   └── ANTIGRAVITY_MASTER_PROMPT.md
 └── docs/
+    ├── 01_PRODUCT_REQUIREMENTS.md
+    ├── 02_SYSTEM_ARCHITECTURE.md
+    ├── 03_WEB_UI_SPEC.md
+    ├── 04_API_CONTRACT.md
+    ├── 05_WIFI_REPEATER_BEHAVIOR.md
+    ├── 06_SECURITY_AND_RELIABILITY.md
+    ├── 07_BUILD_TEST_DEPLOY.md
+    └── 08_IMPLEMENTATION_ROADMAP.md
 ```
-
-Agent có thể điều chỉnh cấu trúc nếu có lý do kỹ thuật, nhưng phải giữ module boundary và cập nhật tài liệu.
 
 ## 3. Runtime tasks
 
-Thiết kế task dựa trên đo đạc thực tế, không tạo task riêng cho mọi hàm.
-
-- Wi-Fi driver/event loop: do ESP-IDF quản lý.
-- Application state manager: xử lý event queue và state transitions.
-- HTTP server: phục vụ REST, static assets và WebSocket.
-- Diagnostics worker: ping/DNS/HTTP test bất đồng bộ.
-- System monitor: cập nhật metrics định kỳ.
-- Optional telemetry publisher: gửi WebSocket event có rate limit.
-
-Không gọi `vTaskDelay()` trong Wi-Fi event handler. Event handler chỉ cập nhật state/gửi event vào queue; worker xử lý reconnect/backoff.
+- **Wi-Fi / System Event Loop**: do ESP-IDF quản lý; event handler không gọi `vTaskDelay()` mà chỉ đẩy sự kiện vào queue của `wifi_mgr_task`.
+- **`wifi_mgr_task`** (stack 8192, prio 5, queue 16): quản lý scan, áp dụng cấu hình giao dịch + rollback 18s, reconnect backoff + backup failover profiles, cập nhật RSSI mỗi 5s, kiểm tra lịch trình NTP mỗi 30s.
+- **`dns_adblock`** (stack 6144, prio 5): vòng lặp socket UDP:53 xử lý phân giải tên miền cục bộ, kiểm tra allowlist/blocklist/PSRAM synced list/built-in list, tra cache PSRAM và forward upstream (timeout 1.5s).
+- **`diag_worker`** (stack 8192, prio 4, queue 8): thực thi bất đồng bộ các job Ping, DNS, HTTP, SpeedTest và kiểm tra Internet định kỳ mỗi 30s (ghi lịch sử độ trễ 60 mẫu).
+- **`esp_http_server`** (stack 10240, max 12 sockets, 58 handler slots / 51 registered): phục vụ static assets, REST JSON API, WebSocket broadcast (tối đa 3 client) và Web OTA streaming.
+- **mDNS & SNTP**: chạy nền theo dịch vụ chuẩn của ESP-IDF.
 
 ## 4. Wi-Fi mode and interfaces
 
-- Sử dụng `WIFI_MODE_APSTA`.
-- Tạo default STA netif và AP netif.
-- STA là upstream WAN interface, dùng DHCP client.
-- AP là downstream LAN interface, dùng DHCP server.
-- STA/AP chia sẻ một radio; channel AP phụ thuộc channel upstream.
-- Khi STA disconnect, AP quản trị vẫn phải tiếp tục hoạt động.
-- Không restart toàn bộ Wi-Fi driver chỉ để cập nhật UI.
+- Sử dụng `WIFI_MODE_APSTA`, `WIFI_STORAGE_RAM`, SoftAP bảo mật `WIFI_AUTH_WPA2_PSK`.
+- Tạo default STA netif (WAN, DHCP client) và AP netif (LAN, DHCP server).
+- STA và AP chia sẻ một radio 2.4 GHz; channel AP tự bám theo channel của router upstream khi STA kết nối.
+- Khi STA mất kết nối hoặc người dùng tắt Repeater, SoftAP quản trị vẫn luôn duy trì hoạt động.
+- Hỗ trợ điều chỉnh công suất phát (`8–20 dBm`, mặc định `19 dBm`) và tắt chế độ tiết kiệm pin Wi-Fi (`WIFI_PS_NONE`).
 
-## 5. NAT / forwarding
+## 5. NAT, Port Forwarding & DNS
 
-- Kiểm tra `esp_netif` NAPT API của ESP-IDF version đang dùng.
-- Kiểm tra Kconfig symbols trong build system hiện tại; không hardcode tên symbol nếu phiên bản khác.
-- Bật IPv4 forwarding và NAPT theo cấu hình ESP-IDF/lwIP được hỗ trợ.
-- Enable NAPT trên downstream AP netif sau khi interface và địa chỉ LAN đã được cấu hình.
-- Kiểm tra subnet upstream và downstream không overlap.
-- Đảm bảo route/default gateway hướng upstream đúng.
-- Không bật NAT trước khi STA có IPv4 address và route upstream hợp lệ.
-- Xử lý mất IP: cập nhật trạng thái Internet/NAT; không phá AP management.
-- Xác minh NAPT có hoạt động thực tế bằng client AP truy cập một endpoint Internet IPv4.
-- DNS: hoặc quảng bá DNS upstream đã nhận qua DHCP, hoặc triển khai DNS forwarder thực sự. Không quảng bá IP ESP32 làm DNS nếu không có DNS proxy.
+- Kconfig đã xác minh trên ESP-IDF v5.4.5: `CONFIG_LWIP_L2_TO_L3_COPY=y`, `CONFIG_LWIP_IP_FORWARD=y`, `CONFIG_LWIP_IPV4_NAPT=y`, `CONFIG_LWIP_IPV4_NAPT_PORTMAP=y`.
+- Khi `IP_EVENT_STA_GOT_IP`:
+  1. Kiểm tra trùng lặp subnet WAN/LAN; nếu trùng, tự chuyển LAN sang dải không trùng trong danh sách fallback (`192.168.50.1/24`, `192.168.60.1/24`, `10.77.50.1/24`, `172.24.50.1/24`).
+  2. Đặt STA làm default netif (`esp_netif_set_default_netif`).
+  3. Bật NAPT trên AP netif (`esp_netif_napt_enable`) nếu `repeater_enabled == true`.
+  4. Áp dụng tối đa 8 luật chuyển tiếp cổng TCP/UDP qua `ip_portmap_add()` dưới `LOCK_TCPIP_CORE()`.
+- **Chính sách DNS**:
+  - Thứ tự ưu tiên DNS upstream: `custom_dns` → AdGuard `94.140.14.14` (nếu bật `adblock_enabled && adblock_hybrid_adguard`) → DNS từ DHCP STA → `8.8.8.8`.
+  - Khi Local DNS AdBlocker đang chạy (`adblock_enabled && dns_adblock_is_running()`), DHCP SoftAP cấp **LAN IP của ESP32** làm DNS cho client để toàn bộ truy vấn đi qua UDP:53 proxy (chặn quảng cáo + phân giải `wifilab.local`/`wifilab.lan`).
+  - Khi AdBlocker tắt, DHCP SoftAP cấp trực tiếp DNS upstream thật cho client.
 
-## 6. IP plan
+## 6. Storage & Memory strategy
 
-Mặc định đề xuất:
-- LAN AP: `192.168.50.1/24`
-- DHCP pool: `192.168.50.100` đến `192.168.50.180`
-- Gateway: `192.168.50.1`
+- **Flash 16 MB (`partitions.csv`)**:
+  - `nvs` (24 KB): cấu hình `app_config_t` trong namespace `"wifi_lab_cfg"`, key `"app_cfg_v1"`, **schema v6** (tự động migrate từ v3, v4, v5).
+  - `otadata` (8 KB) + `ota_0` (3 MB) + `ota_1` (3 MB): hỗ trợ cập nhật Web OTA hai phân vùng kèm rollback bootloader (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`).
+  - `storage` (1 MB SPIFFS, mount tại `/storage`): lưu bền vững danh sách tên miền AdBlock đã đồng bộ tại `/storage/adblock.bin` (magic `"ADB1"`).
+- **Internal RAM vs 8 MB Octal PSRAM**:
+  - `CONFIG_SPIRAM_USE_MALLOC=y`, `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384`, `CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768`, `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=n` (giữ Wi-Fi/lwIP ở internal RAM cho độ trễ thấp).
+  - Danh sách đồng bộ AdBlock (tối đa 15.000 tên miền × 48 byte ≈ 720 KB) và DNS cache (64 mục) được cấp phát trong PSRAM.
+  - Các giới hạn cứng: 32 scan results, 8 active clients, 16 client history entries, 60 RSSI samples, 60 latency samples, 100 system logs, 40 DNS query logs, 20 recent blocked, 12 top domains, 10 async jobs.
 
-Trước khi áp dụng:
-1. Đọc IPv4 address/netmask/gateway của STA.
-2. Kiểm tra overlap với LAN subnet.
-3. Nếu overlap, chọn subnet khác từ dải private (10/8, 172.16/12, 192.168/16), kiểm tra lại.
-4. Cấu hình AP netif IP và DHCP pool tương ứng.
-5. Cập nhật UI/API với subnet thực tế.
+## 7. Web hosting
 
-Không giữ cố định `192.168.4.1` nếu có nguy cơ trùng mạng upstream.
-
-## 7. Config and state
-
-Tách:
-- Persistent config: NVS.
-- Runtime state: RAM/state machine.
-- Secrets: NVS encrypted nếu thiết bị/secure boot configuration hỗ trợ; tối thiểu không log và không trả qua API.
-- Firmware metadata: build version, git revision, ESP-IDF version.
-
-Dùng versioned config schema và migration. Nếu config invalid, khởi động provisioning mode an toàn.
-
-## 8. Web hosting
-
-- Dùng `esp_http_server`.
-- Serve HTML/CSS/JS local từ embedded binary/partition; không CDN.
-- REST JSON API.
-- WebSocket cho status/events.
-- Gzip chỉ khi phù hợp và tiết kiệm flash/RAM tổng thể.
-- Cache static assets bằng version/hash.
-- Giới hạn request body, URI length, WebSocket clients và upload size.
-- Không chạy tác vụ dài trong HTTP handler; enqueue job và trả `202 Accepted`.
-
-## 9. Memory strategy
-
-- Đo heap internal và PSRAM runtime.
-- Dùng PSRAM cho asset/buffer lớn khi API và cấu hình cho phép.
-- Giữ network packet buffers và các cấu trúc nhạy latency ở internal RAM khi cần.
-- Không cấp phát String/JSON lớn liên tục trong vòng lặp.
-- Giới hạn scan result count và log ring buffer.
-- Thực hiện heap watermark test khi AP client + web UI + scan + diagnostics hoạt động đồng thời.
-
-## 10. Version compatibility
-
-Agent phải:
-1. Phát hiện ESP-IDF version thực tế.
-2. Xác minh API NAPT, Kconfig, event IDs, DHCP APIs và HTTP server APIs.
-3. Ghi phiên bản đã build/test vào `BUILD_REPORT.md`.
-4. Nếu API không tồn tại, chọn giải pháp tương thích được hỗ trợ; không tạo hàm giả hoặc khai báo prototype tự chế.
+- Dùng `esp_http_server` cổng 80 (`max_open_sockets = 12`, `lru_purge_enable = true`, `CONFIG_HTTPD_MAX_REQ_HDR_LEN = 4096`).
+- Serve `web/index.html`, `web/app.css`, `web/app.js` nhúng trực tiếp qua `EMBED_TXTFILES` (dùng `HTTPD_RESP_USE_STRLEN`), không CDN, cache-busting `?v=9`.
+- Hỗ trợ redirect captive portal (`/generate_204`, `/hotspot-detect.html`, `/connecttest.txt` → `http://<lan_ip>/`).
+- Mọi tác vụ nặng (scan, apply config, ping, dns, http, speedtest, sync adblock) chạy bất đồng bộ và trả `202 Accepted` kèm `job_id`.

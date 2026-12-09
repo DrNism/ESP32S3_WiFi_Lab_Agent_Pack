@@ -17,6 +17,7 @@ Update this file after each phase.
 - [ ] Phase 3 — web configuration and NVS
 - [ ] Phase 4 — monitoring and diagnostics
 - [ ] Phase 5 — hardening
+- [ ] Phase 6 — post-MVP enhancements (AdBlock, mDNS, OTA, Pro Networking, UI)
 
 ## Verified on physical hardware
 - [ ] AP visible
