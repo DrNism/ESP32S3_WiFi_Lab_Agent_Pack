@@ -60,7 +60,6 @@ Cards:
 - Client count.
 - MAC address, AID, assigned IP if known, connected duration if known.
 - Refresh and live update.
-- No disconnect/deauth action in MVP.
 
 ### Wi-Fi Analyzer
 - Scan list.

@@ -45,7 +45,6 @@ Do not make source-code edits necessary for normal configuration after firmware 
 - AP and STA share one 2.4 GHz radio and channel; reflect this in UI.
 - NAT must be proven by end-to-end client Internet tests, not inferred from APSTA startup.
 - Do not claim unsupported monitor mode or raw frame functionality.
-- Do not implement deauth, jamming, credential capture, evil twin, unauthorized interception or exploitation.
 
 ## Implementation order
 

@@ -69,7 +69,6 @@ Người dùng:
 - Hiển thị MAC và AID do Wi-Fi driver cung cấp; IP chỉ hiển thị nếu có mapping DHCP/ARP đáng tin cậy.
 - Không tuyên bố có hostname nếu không thu thập được.
 - Cho phép xem trạng thái client và thời gian kết nối nếu firmware lưu được event timestamp.
-- Không triển khai kick/deauth client trong MVP.
 
 ### FR-06 — Wi-Fi survey / analyzer
 - Scan mạng xung quanh theo yêu cầu người dùng.
@@ -77,7 +76,6 @@ Người dùng:
 - Biểu đồ phân bố AP theo channel.
 - Lịch sử RSSI của mạng upstream đang kết nối.
 - Không cam kết monitor mode/raw frame capture nếu driver/ESP-IDF build không hỗ trợ chính thức trên ESP32-S3.
-- Không giải mã nội dung liên lạc hoặc thu thập dữ liệu riêng tư của bên thứ ba.
 
 ### FR-07 — Network diagnostics
 - Kiểm tra IP/gateway/DNS.
@@ -85,7 +83,6 @@ Người dùng:
 - DNS lookup.
 - HTTP/HTTPS connectivity test tới endpoint kiểm tra cấu hình.
 - Đo latency và kết quả thành công/thất bại.
-- Không thực hiện port scan hoặc kiểm tra thiết bị không được ủy quyền.
 
 ### FR-08 — System
 - Hiển thị uptime, heap free/minimum, PSRAM, flash size, firmware version, ESP-IDF version, Wi-Fi mode.
